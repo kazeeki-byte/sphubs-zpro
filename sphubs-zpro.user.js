@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.1.3
+// @version      0.1.4
 // @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e põe a empresa no nome do contato com um clique
 // @match        https://app.sphubs.com.br/*
 // @run-at       document-idle
@@ -137,20 +137,22 @@ document.addEventListener('click',e=>{const m=/#(\d{4,8})\b/.exec(e.target.close
 // ---- Painel
 const host=document.createElement('div');host.id='sphubs-zpro-contatos';
 const root=host.attachShadow({mode:'closed'});
-const style=document.createElement('style');style.textContent=`
-*{box-sizing:border-box}:host{all:initial}
-.p{position:fixed;top:0;right:0;bottom:0;width:360px;background:#fff;color:#14211f;font:15px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;z-index:2147483000;box-shadow:-4px 0 18px rgba(0,0,0,.35)}
+// As cores vêm do tema do próprio Z-PRO, então acompanham o modo escuro e o claro. O valor depois da vírgula só vale se o site tirar a variável.
+const TEMA=`:host{all:initial;--bg:hsl(var(--card,240 6% 7%));--fg:hsl(var(--foreground,0 0% 98%));--dim:hsl(var(--muted-foreground,240 5% 65%));--soft:hsl(var(--secondary,240 4% 16%));--line:hsl(var(--border,240 4% 16%));--main:hsl(var(--primary,0 0% 98%));--on-main:hsl(var(--primary-foreground,240 6% 10%));--focus:hsl(var(--ring,240 5% 84%));--good:var(--success,142 76% 36%);--warn:var(--warning,38 92% 50%)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}`;
+const style=document.createElement('style');style.textContent=TEMA+`
+*{box-sizing:border-box}
+.p{position:fixed;top:0;right:0;bottom:0;width:360px;background:var(--bg);color:var(--fg);font:15px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;z-index:2147483000;border-left:1px solid var(--line)}
 .p.away{top:auto;left:auto;bottom:96px;right:12px;width:auto;border-radius:12px;overflow:hidden}
-header{background:#14211f;color:#fff;padding-left:18px;display:flex;align-items:center;flex:none}header strong{flex:1}
+header{border-bottom:1px solid var(--line);padding-left:18px;display:flex;align-items:center;flex:none}header strong{flex:1}
 main{padding:16px 18px 24px;overflow:auto;display:flex;flex-direction:column;gap:14px}
-button,a.b{font:inherit;font-weight:700;border:0;border-radius:12px;min-height:46px;padding:0 14px;cursor:pointer;background:#e3efed;color:#0b4a42;text-align:center;text-decoration:none;display:grid;place-items:center}
-header button{background:none;color:#fff}.go{background:#0b5d52;color:#fff;min-height:50px}button:disabled{background:#dfe5e4;color:#55615f;cursor:default}
-button.pick{display:block;text-align:left;padding:10px 14px;background:#fff;border:1.5px solid #9aa8a5;color:#14211f;width:100%}
-:focus-visible{outline:3px solid #f2a516;outline-offset:2px}
-.box{border-radius:14px;padding:14px 16px;background:#eef2f1}.box.ok{background:#e3efed}.box.warn{background:#fdf0d3}.box strong{display:block;font-size:18px;line-height:1.3}
-table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:8px 8px 8px 0;border-bottom:1px solid #e6ebea;overflow-wrap:anywhere}th{font-weight:400;color:#55615f}td{font-weight:600}th:first-child{width:78px}
-label{display:block;font-weight:600}input{font:inherit;width:100%;min-height:46px;margin-top:4px;padding:0 12px;border:1.5px solid #9aa8a5;border-radius:12px;background:#fff;color:#14211f}
-small{font-size:14px;color:#55615f}h2{font-size:16px;margin:6px 0 0}p{margin:0}`;
+button,a.b{font:inherit;font-weight:700;border:0;border-radius:12px;min-height:46px;padding:0 14px;cursor:pointer;background:var(--soft);color:var(--fg);text-align:center;text-decoration:none;display:grid;place-items:center}
+header button{background:none}.go{background:var(--main);color:var(--on-main);min-height:50px}button:disabled{background:var(--soft);color:var(--dim);cursor:default}
+button.pick{display:block;text-align:left;padding:10px 14px;background:none;border:1px solid var(--dim);width:100%}
+.box{border-radius:14px;padding:14px 16px;background:var(--soft)}.box.ok{background:hsl(var(--good)/.16);box-shadow:inset 3px 0 hsl(var(--good))}.box.warn{background:hsl(var(--warn)/.14);box-shadow:inset 3px 0 hsl(var(--warn))}.box strong{display:block;font-size:18px;line-height:1.3}
+table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:8px 8px 8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-weight:400;color:var(--dim)}td{font-weight:600}th:first-child{width:78px}
+label{display:block;font-weight:600}input{font:inherit;width:100%;min-height:46px;margin-top:4px;padding:0 12px;border:1px solid var(--dim);border-radius:12px;background:none;color:var(--fg)}
+small{font-size:14px;color:var(--dim)}h2{font-size:16px;margin:6px 0 0}p{margin:0}`;
 const box=document.createElement('section');box.className='p';box.setAttribute('aria-label','Contato no CRM');root.append(style,box);
 function el(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props))if(k in e&&typeof v!=='string'||k==='className'||k==='textContent'||k==='value')e[k]=v;else e.setAttribute(k,v);e.append(...kids.flat().filter(x=>x!=null&&x!==false));return e;}
 const btn=(text,onclick,className='')=>el('button',{type:'button',textContent:text,onclick,className});
@@ -247,7 +249,7 @@ function makeRoom(){document.body.style.marginRight=on()&&innerWidth>=1100?'360p
 // Recolhido, o botão fica na barra do topo da conversa, antes dos ícones: a barra encurta o nome em vez de cobrir alguma coisa.
 const opener=document.createElement('span');opener.id='sphubs-zpro-abrir';opener.style.cssText='flex:none;margin-right:6px';
 const openerBtn=btn('Contato no CRM',()=>fold(false));openerBtn.setAttribute('aria-label','Abrir Contato no CRM');
-const openerStyle=document.createElement('style');openerStyle.textContent=':host{all:initial}button{font:700 13px/1 Inter,system-ui,sans-serif;border:0;border-radius:8px;height:32px;padding:0 12px;cursor:pointer;background:#e3efed;color:#0b4a42;white-space:nowrap}:focus-visible{outline:3px solid #f2a516;outline-offset:1px}';
+const openerStyle=document.createElement('style');openerStyle.textContent=TEMA+'button{font:600 13px/1 Inter,system-ui,sans-serif;border:1px solid var(--line);border-radius:8px;height:32px;padding:0 12px;cursor:pointer;background:var(--soft);color:var(--fg);white-space:nowrap}button:hover{border-color:var(--dim)}';
 opener.attachShadow({mode:'closed'}).append(openerStyle,openerBtn);
 // A barra é o bloco que tem, de um lado, o nome com "#número" embaixo e, do outro, os ícones.
 function talkIcons(){
