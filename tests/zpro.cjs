@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {chromium}=require('playwright');
 const code=fs.readFileSync(process.env.SPHUBS_ZPRO||path.join(__dirname,'..','sphubs-zpro.user.js'),'utf8');
 const pure=new Function(/\/\/ <pure>([^]*?)\/\/ <\/pure>/.exec(code)[1]+';return {phoneKey,samePhone,phoneSearches,companyName,personName,joinName,hasCompany};')();
-const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<a href="#" onclick="contact(${cli},${ct});return false;">${nome}</a>`,sobre,`<a href="mailto:${email}">${email}</a>`,`<a href="https://app.crmsphubs.com.br/admin/clients/client/${cli}">${emp}</a>`,`<a href="tel:${fone}">${fone}</a>`,'','',`<input type="checkbox" ${ativo?'checked':''}>`];
+const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<img class="client-profile-image-small mright5"><a href="#" class="tw-font-medium" onclick="contact(${cli},${ct});return false;">${nome}</a><div class="row-options tw-ml-9"><a href="#" onclick="contact(${cli},${ct});return false;">Editar</a> | <a href="#" class="_delete">DELETE</a></div>`,sobre,`<a href="mailto:${email}">${email}</a>`,`<a href="https://app.crmsphubs.com.br/admin/clients/client/${cli}">${emp}</a>`,`<a href="tel:${fone}">${fone}</a>`,'','',`<input type="checkbox" ${ativo?'checked':''}>`];
 const CONTATOS=[linha(10,1,'Carlos','Lima','carlos@exemplo.test','HOTEL BEIRA RIO LTDA','(00) 9 0000-1111'),linha(11,2,'Ana','Reis','ana@exemplo.test','OFICINA ROTA SUL LTDA','(00) 9 0002-222'),
  linha(12,3,'Rui','Melo','rui@exemplo.test','MERCADO MATRIZ','00900003333'),linha(13,4,'Rui','Melo','rui2@exemplo.test','MERCADO FILIAL','(00) 9 0000-3333'),linha(14,5,'Outro','DDD','x@exemplo.test','OUTRA CIDADE','(11) 9 0000-1111')];
 const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:''},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
@@ -64,7 +64,8 @@ const T=[
  assert.equal(pure.joinName('Joana','A | B'),'Joana | A B');assert(pure.hasCompany('Joana | Farmácia Viver','FARMACIA VIVER LTDA'));
 }],
 ['acha a empresa, grava o nome, confere e desfaz',b=>cena(b,novo(),async({p,s,painel,abre,diz})=>{
- await abre(70001);await diz('Falta acertar o cadastro');await diz('HOTEL BEIRA RIO LTDA');await diz('Vai ficar: Carlos | HOTEL BEIRA RIO');await diz('RNV, Proposta, Aberto, Caio');
+ await abre(70001);await diz('Falta acertar o cadastro');await diz('HOTEL BEIRA RIO LTDA');await diz('Vai ficar: Carlos | HOTEL BEIRA RIO');
+ assert.equal(await painel.locator('tr').nth(1).locator('td').nth(1).textContent(),'Carlos Lima','só o nome, sem Editar e DELETE');await diz('RNV, Proposta, Aberto, Caio');
  assert(!(await painel.innerText()).includes('OUTRA CIDADE'));assert.equal(s.posts.length,0,'não grava sem clique');
  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'zpro-1.png')});
  await painel.getByText('Atualizar no Z-PRO').click();await diz('Nome atualizado no Z-PRO');assert.deepEqual(s.posts,[['1',{name:'Carlos | HOTEL BEIRA RIO'}]]);

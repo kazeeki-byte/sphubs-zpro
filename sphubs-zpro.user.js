@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.1.4
+// @version      0.1.5
 // @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e põe a empresa no nome do contato com um clique
 // @match        https://app.sphubs.com.br/*
 // @run-at       document-idle
@@ -109,8 +109,9 @@ async function crmTable(path,search,columns){
 async function contactsByPhone(number){
  for(const q of phoneSearches(number)){
   const found=(await crmTable('clients/all_contacts',q,12)).map(r=>{
-   const a=html(r[0]),ids=/contact\((\d+),\s*(\d+)\)/.exec(a.innerHTML)||[];
-   return {client:ids[1],contact:ids[2],name:tidy(a.textContent+' '+html(r[1]).textContent),email:tidy(html(r[2]).textContent),company:tidy(html(r[3]).textContent),phone:tidy(html(r[4]).textContent),active:/checked/.test(r[7])};
+   // A mesma célula traz o nome no primeiro link e, embaixo, os links "Editar | DELETE".
+  const a=html(r[0]),ids=/contact\((\d+),\s*(\d+)\)/.exec(a.innerHTML)||[];
+   return {client:ids[1],contact:ids[2],name:tidy((a.querySelector('a')?.textContent||'')+' '+html(r[1]).textContent),email:tidy(html(r[2]).textContent),company:tidy(html(r[3]).textContent),phone:tidy(html(r[4]).textContent),active:/checked/.test(r[7])};
   }).filter(c=>c.client&&samePhone(c.phone,number));
   if(found.length)return found;
  }
