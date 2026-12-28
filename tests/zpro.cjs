@@ -2,12 +2,12 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const code=fs.readFileSync(process.env.SPHUBS_ZPRO||path.join(__dirname,'..','sphubs-zpro.user.js'),'utf8');
-const pure=new Function(/\/\/ <pure>([^]*?)\/\/ <\/pure>/.exec(code)[1]+';return {phoneKey,samePhone,phoneSearches,companyName,personName,joinName,hasCompany};')();
+const pure=new Function(/\/\/ <pure>([^]*?)\/\/ <\/pure>/.exec(code)[1]+';return {phoneKey,samePhone,phoneSearches,companyName,personName,joinName,hasCompany,formatDoc,changesOf,mask};')();
 const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<img class="client-profile-image-small mright5"><a href="#" class="tw-font-medium" onclick="contact(${cli},${ct});return false;">${nome}</a><div class="row-options tw-ml-9"><a href="#" onclick="contact(${cli},${ct});return false;">Editar</a> | <a href="#" class="_delete">DELETE</a></div>`,sobre,`<a href="mailto:${email}">${email}</a>`,`<a href="https://app.crmsphubs.com.br/admin/clients/client/${cli}">${emp}</a>`,`<a href="tel:${fone}">${fone}</a>`,'','',`<input type="checkbox" ${ativo?'checked':''}>`];
 const CONTATOS=[linha(10,1,'Carlos','Lima','carlos@exemplo.test','HOTEL BEIRA RIO LTDA','(00) 9 0000-1111'),linha(11,2,'Ana','Reis','ana@exemplo.test','OFICINA ROTA SUL LTDA','(00) 9 0002-222'),
  linha(12,3,'Rui','Melo','rui@exemplo.test','MERCADO MATRIZ','00900003333'),linha(13,4,'Rui','Melo','rui2@exemplo.test','MERCADO FILIAL','(00) 9 0000-3333'),linha(14,5,'Outro','DDD','x@exemplo.test','OUTRA CIDADE','(11) 9 0000-1111')];
-const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:''},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
- tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],crm:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
+const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:'',cpf:null,businessName:null,tags:[{id:7,tag:'VIP'}],wallets:[{id:3}],extraInfo:[{name:'Origem',value:'Site'}],updatedAt:'1'},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
+ tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
 // A memória da tela do Z-PRO, como a página a guarda: lista, conversa aberta e a função que troca um atendimento.
 function loja(tickets){
  let st;const pinta=()=>{for(const t of st.tickets)for(const d of document.querySelectorAll('[role=button]'))if(d.innerText.includes('#'+t.id))d.firstElementChild.textContent=t.contact.name;document.querySelector('h1').textContent=st.currentTicket?.contact.name||'';};
@@ -19,7 +19,7 @@ function loja(tickets){
 }
 const text=s=>s.replace(/\s+/g,' ');
 async function cena(browser,s,fn,{store={},width=1400}={}){
- const ctx=await browser.newContext({viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.on('pageerror',e=>erros.push(e.message));
+ const ctx=await browser.newContext({acceptDownloads:true,viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.on('pageerror',e=>erros.push(e.message));
  await p.route('**/*',async r=>{
   const q=r.request(),u=new URL(q.url()),json=(b,status=200)=>r.fulfill({status,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(b)});
   if(u.host==='app.sphubs.com.br')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<body style="margin:0"><script>localStorage.token=JSON.stringify("abc")</script>'+'<h1></h1>'+(s.semBarra?'<textarea></textarea>':'')+Object.entries(s.tickets).map(([t,c])=>`<div role="button" onclick="window.abriu?.(${t});fetch('https://api1.sphubs.com.br/messages/${t}?pageNumber=1')"><span>${s.contacts[c].name}</span> <span>#${t}</span></div>`).join('')+(s.semLoja?'':`<script>window.semBarra=${!!s.semBarra};(${loja})(${JSON.stringify(Object.entries(s.tickets).map(([t,c])=>({id:+t,contactId:c,name:s.contacts[c].name,unreadMessages:2,contact:{...s.contacts[c]}})))})</script>`)});
@@ -31,6 +31,7 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
   if(rota==='tickets')return json({id:+id,contactId:s.tickets[id],isGroup:id==='70005'});
   if(rota==='contacts'&&q.method()==='GET'){const c=s.contacts[id];return json(c);}
   if(rota==='contactsUpdateName'){s.posts.push([id,q.postDataJSON()]);if(!s.ignora)s.contacts[id].name=q.postDataJSON().name;return json({ok:true});}
+  if(rota==='contacts'&&q.method()==='PUT'){const b=q.postDataJSON();s.puts.push([id,b]);if(s.recusa)return json({error:'ERR'},500);const c=s.contacts[id];for(const k of Object.keys(b))if(k!==s.perde)c[k]=b[k];c.updatedAt='2';if(s.apagaTags)c.tags=[];return json(c);}
   s.outros.push(q.method()+' '+u.href);return json({},404);
  });
  await p.exposeFunction('__crm',async(method,url,data)=>{
@@ -43,6 +44,7 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
   if(url.endsWith('clients/all_contacts'))return {status:200,finalUrl:url,responseText:JSON.stringify({aaData:CONTATOS.filter(r=>r.slice(0,5).some(c=>t(c).includes(busca)))})};
   if(url.endsWith('clients/table'))return {status:200,finalUrl:url,responseText:JSON.stringify({aaData:CONTATOS.filter(r=>t(r[3]).includes(busca)).map(r=>['','1',r[3],'','','']) })};
   if(url.includes('/opportunities?'))return {status:200,finalUrl:url,responseText:url.endsWith('00001111')?'<table><tbody><tr><td><a href="/admin/crm_kanban360/opportunities/detail/900">Hotel Beira Rio</a></td><td>RNV</td><td>Proposta</td><td>Aberto</td><td>Caio</td></tr></tbody></table>':'<table><tbody></tbody></table>'};
+  const cli=/clients\/client\/(\d+)$/.exec(url);if(cli)return s.semFicha?{status:500,finalUrl:url,responseText:''}:{status:200,finalUrl:url,responseText:`<html><body><script>window.executou=1</script><form><input name="company" value="x"><input name="vat" value="${s.cnpj[cli[1]]??''}"></form></body></html>`};
   s.outros.push(method+' '+url);return {status:404,finalUrl:url,responseText:''};
  });
  await p.goto('https://app.sphubs.com.br/atendimento');
@@ -68,17 +70,18 @@ const T=[
  assert.equal(await painel.locator('tr').nth(1).locator('td').nth(1).textContent(),'Carlos Lima','só o nome, sem Editar e DELETE');await diz('RNV, Proposta, Aberto, Caio');
  assert(!(await painel.innerText()).includes('OUTRA CIDADE'));assert.equal(s.posts.length,0,'não grava sem clique');
  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'zpro-1.png')});
- await painel.getByText('Atualizar no Z-PRO').click();await diz('Nome atualizado no Z-PRO');assert.deepEqual(s.posts,[['1',{name:'Carlos | HOTEL BEIRA RIO'}]]);
+ await diz('CNPJ: 11.222.333/0001-81');await painel.getByText('Atualizar no Z-PRO').click();await diz('Contato atualizado no Z-PRO');
+ assert.deepEqual(s.puts,[['1',{number:'5500900001111',name:'Carlos | HOTEL BEIRA RIO',businessName:'HOTEL BEIRA RIO LTDA',cpf:'11.222.333/0001-81'}]]);assert.equal(s.contacts[1].tags.length,1);assert.equal(await painel.getByText('Outros campos').count(),0);assert.equal(await p.evaluate(()=>window.executou),undefined,'nada do CRM é executado');
  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'zpro-2.png')});
- await painel.getByText('Desfazer').click();await diz('Nome antigo de volta');assert.equal(s.contacts[1].name,'Carlos');
+ await painel.getByText('Desfazer').click();await diz('Voltou como estava');assert.deepEqual([s.contacts[1].name,s.contacts[1].businessName,s.contacts[1].cpf],['Carlos','','']);
 })],
 ['nome novo aparece na lista e no topo sem F5',b=>cena(b,Object.assign(novo(),{tickets:{70001:1,70006:1,70002:2}}),async({p,painel,abre,diz})=>{
  const nomes=()=>p.evaluate(()=>[document.querySelector('h1').textContent,...[...document.querySelectorAll('[role=button] span:first-child')].map(e=>e.textContent)]);
- await abre(70001);await diz('Vai ficar');await painel.getByText('Atualizar no Z-PRO').click();await diz('Nome atualizado no Z-PRO');await diz('O nome já está assim');
+ await abre(70001);await diz('Vai ficar');await diz('CNPJ: ');await painel.getByText('Atualizar no Z-PRO').click();await diz('Contato atualizado no Z-PRO');await diz('O contato já está assim');
  const n='Carlos | HOTEL BEIRA RIO';assert.deepEqual(await nomes(),[n,n,'Ana Reis',n]);assert(!(await painel.innerText()).includes('F5'));assert.equal(await p.evaluate(()=>loja().tickets[0].unreadMessages),2);
- await painel.getByText('Desfazer').click();await diz('Nome antigo de volta');assert.deepEqual(await nomes(),['Carlos','Carlos','Ana Reis','Carlos']);
+ await painel.getByText('Desfazer').click();await diz('Voltou como estava');assert.deepEqual(await nomes(),['Carlos','Carlos','Ana Reis','Carlos']);
 })],
-['tela do Z-PRO mudou por dentro: grava e pede o F5',b=>cena(b,Object.assign(novo(),{semLoja:true}),async({s,painel,abre,diz})=>{await abre(70001);await diz('Vai ficar');await painel.getByText('Atualizar no Z-PRO').click();await diz('Aperte F5 para ver');assert.equal(s.posts.length,1);})],
+['tela do Z-PRO mudou por dentro: grava e pede o F5',b=>cena(b,Object.assign(novo(),{semLoja:true}),async({s,painel,abre,diz})=>{await abre(70001);await diz('Vai ficar');await painel.getByText('Atualizar no Z-PRO').click();await diz('Aperte F5 para ver');assert.equal(s.puts.length,1);})],
 ['telefone de 10 dígitos guardado como 9 0002-222',b=>cena(b,novo(),async({abre,diz})=>{await abre(70002);await diz('OFICINA ROTA SUL LTDA');})],
 ['duas empresas: pergunta e lembra a escolha',b=>cena(b,novo(),async({p,s,painel,abre,diz})=>{
  await abre(70003);await diz('Este telefone está em 2 empresas');assert.equal(await painel.getByText('Atualizar no Z-PRO').count(),0);
@@ -93,8 +96,30 @@ const T=[
  assert.equal(await painel.getByText('Abrir contatos da empresa no CRM').getAttribute('href'),'https://app.crmsphubs.com.br/admin/clients/client/10?group=contacts');
  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'zpro-3.png')});
 })],
-['Z-PRO não gravou: diz que não gravou',b=>cena(b,Object.assign(novo(),{ignora:true}),async({painel,abre,diz})=>{await abre(70001);await diz('Vai ficar');await painel.getByText('Atualizar no Z-PRO').click();await diz('Não gravei');})],
-['contato mudou nesse meio tempo: não grava',b=>cena(b,novo(),async({s,painel,abre,diz})=>{await abre(70001);await diz('Vai ficar');s.contacts[1].name='Outra pessoa';await painel.getByText('Atualizar no Z-PRO').click();await diz('Nada foi gravado');assert.equal(s.posts.length,0);assert.equal(s.contacts[1].name,'Outra pessoa');})],
+['Z-PRO não gravou: diz que não gravou',b=>cena(b,Object.assign(novo(),{recusa:true}),async({painel,abre,diz})=>{await abre(70001);await diz('Vai ficar');await painel.getByText('Atualizar no Z-PRO').click();await diz('Não gravei');})],
+['contato mudou nesse meio tempo: não grava',b=>cena(b,novo(),async({s,painel,abre,diz})=>{await abre(70001);await diz('Vai ficar');s.contacts[1].name='Outra pessoa';await painel.getByText('Atualizar no Z-PRO').click();await diz('Nada foi gravado');assert.equal(s.posts.length+s.puts.length,0);assert.equal(s.contacts[1].name,'Outra pessoa');})],
+['CNPJ: conta do dígito, com letras, e texto escondido no registro',async()=>{
+ assert.equal(pure.formatDoc('11222333000181'),'11.222.333/0001-81');assert.equal(pure.formatDoc('11222333000182'),'');assert.equal(pure.formatDoc('00000000000000'),'');assert.equal(pure.formatDoc('12.ABC.345/01DE-35'),'12.ABC.345/01DE-35');
+ assert.deepEqual(pure.changesOf({name:'A',cpf:'11222333000181',businessName:null},{name:'A',cpf:'11.222.333/0001-81',businessName:''}),[]);assert.equal(pure.mask('AnaEditar | DELETE Reis'),'A•••••••• | D••••• R•••');
+}],
+['nome já certo: grava só Empresa e CNPJ e avisa o que troca',b=>{const s=novo();Object.assign(s.contacts[1],{name:'Carlos | Hotel Beira Rio',businessName:'Outra'});return cena(b,s,async({painel,abre,diz})=>{
+ await abre(70001);await diz('Falta no Z-PRO: campo Empresa, CNPJ.');await diz('Empresa: Outra → HOTEL BEIRA RIO LTDA');await painel.getByText('Atualizar no Z-PRO').click();await diz('Contato atualizado');assert.equal(s.contacts[1].name,'Carlos | Hotel Beira Rio');await diz('O contato já está assim');
+});}],
+['só o nome muda: usa o pedido de nome',b=>{const s=novo();Object.assign(s.contacts[1],{businessName:'HOTEL BEIRA RIO LTDA',cpf:'11222333000181'});return cena(b,s,async({painel,abre,diz})=>{await abre(70001);await diz('Falta no Z-PRO: empresa no nome.');await painel.getByText('Atualizar no Z-PRO').click();await diz('Contato atualizado');assert.deepEqual([s.posts.length,s.puts.length],[1,0]);});}],
+['CNPJ inválido no CRM: não grava o CNPJ',b=>cena(b,novo(),async({s,painel,abre,diz})=>{await abre(70003);await painel.getByText('MERCADO MATRIZ').click();await diz('Inválido no CRM');await painel.getByText('Atualizar no Z-PRO').click();await diz('Contato atualizado');assert(!('cpf' in s.puts[0][1]));})],
+['ficha do CRM falhou: avisa, deixa tentar e ainda grava o resto',b=>cena(b,Object.assign(novo(),{semFicha:true}),async({s,painel,abre,diz})=>{await abre(70001);await diz('Não consegui ler');assert(await painel.getByText('Atualizar no Z-PRO').isEnabled());s.semFicha=false;await painel.getByText('Tentar ler o CNPJ de novo').click();await diz('CNPJ: 11.222.333/0001-81');})],
+['Z-PRO perdeu um campo ou mexeu em outro: conta na tela',async b=>{
+ await cena(b,Object.assign(novo(),{perde:'cpf'}),async({s,painel,abre,diz})=>{await abre(70001);await diz('CNPJ: ');await painel.getByText('Atualizar no Z-PRO').click();await diz('Gravei só uma parte');await diz('Faltou: CNPJ');await painel.getByText('Desfazer').click();await diz('Voltou como estava');assert.equal(s.contacts[1].name,'Carlos');});
+ await cena(b,Object.assign(novo(),{apagaTags:true}),async({painel,abre,diz})=>{await abre(70001);await diz('CNPJ: ');await painel.getByText('Atualizar no Z-PRO').click();await diz('Outros campos também mudaram');await diz('tags');});
+}],
+['registro em JSON: tem tempos e resultado, não tem dado do cliente',b=>cena(b,novo(),async({p,painel,abre,diz})=>{
+ await abre(70001);await diz('RNV, Proposta');await painel.getByText('Atualizar no Z-PRO').click();await diz('Contato atualizado');
+ const [d]=await Promise.all([p.waitForEvent('download'),painel.getByText('Baixar registro do teste').click()]);assert.match(d.suggestedFilename(),/^sphubs-zpro-registro-.*\.json$/);
+ const t=fs.readFileSync(await d.path(),'utf8'),j=JSON.parse(t),g=j.registro.find(e=>e.evento==='gravacao');
+ assert.deepEqual(g.gravados,['name','businessName','cpf']);assert.deepEqual(g.outrosCamposQueMudaram,[]);assert(g.ms>=0&&j.tempos['zpro PUT /contacts/#'].vezes===1&&j.tempos['crm GET clients/client/#'].vezes===1);assert(j.registro.some(e=>e.evento==='cnpj'&&e.valido));
+ for(const x of ['Carlos','HOTEL','00001111','0000-1111','exemplo.test','222.333','11222333','abc'])assert(!t.includes(x),'vazou '+x);
+ if(process.env.PRINTS)fs.writeFileSync(path.join(process.env.PRINTS,'registro.json'),t);
+})],
 ['CRM sem login: avisa e tenta de novo',b=>cena(b,Object.assign(novo(),{logged:false}),async({s,painel,abre,diz})=>{await abre(70001);await diz('Entre no CRM neste navegador');s.logged=true;await painel.getByText('Tentar de novo').click();await diz('HOTEL BEIRA RIO LTDA');})],
 ['código de segurança venceu: pega outro sozinho',b=>cena(b,novo(),async({s,abre,diz})=>{await abre(70001);await diz('RNV, Proposta');s.token='t2';await abre(70002);await diz('OFICINA ROTA SUL LTDA');})],
 ['troca rápida de conversa: vale a última',b=>cena(b,Object.assign(novo(),{slow:250}),async({p,painel,abre,diz})=>{await abre(70001);await p.waitForTimeout(300);await abre(70002);await diz('OFICINA ROTA SUL LTDA');await p.waitForTimeout(1200);assert(!(await painel.innerText()).includes('HOTEL'));})],
@@ -105,7 +130,7 @@ const T=[
  const botao=p.locator('#sphubs-zpro-abrir button');assert.equal(await botao.count(),0,'sem conversa não tem botão');
  await abre(70001);await botao.waitFor();assert.equal(await painel.isVisible(),false);assert.equal(s.crm.length,0,'recolhido não consulta o CRM');
  await abre(70002);await botao.waitFor();assert.equal(await botao.count(),1,'troca de conversa');await abre(70001);
- await botao.click();await painel.getByText('HOTEL BEIRA RIO LTDA').waitFor();assert.equal(await botao.count(),0);assert.equal(await m(),'360px');
+ await botao.click();await painel.getByText('HOTEL BEIRA RIO LTDA').first().waitFor();assert.equal(await botao.count(),0);assert.equal(await m(),'360px');
 })],
 ['botão no topo não cobre nada, com nome comprido e janela estreita',b=>{const s=novo();s.contacts[1].name='Maria Aparecida dos Santos | COMERCIO DE ALIMENTOS E BEBIDAS BEIRA RIO';return cena(b,s,async({p,abre})=>{
  await abre(70001);const botao=p.locator('#sphubs-zpro-abrir button');await botao.waitFor();
@@ -116,10 +141,12 @@ const T=[
   if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'topo-'+w+'.png')});
  }
 },{store:{recolhido:true}});}],
-['barra do Z-PRO mudou: o botão volta para o canto',b=>cena(b,Object.assign(novo(),{semBarra:true}),async({p,painel,abre})=>{await abre(70001);await painel.getByText('Contato no CRM').click({timeout:6000});await painel.getByText('HOTEL BEIRA RIO LTDA').waitFor();},{store:{recolhido:true}})],
+['barra do Z-PRO mudou: o botão volta para o canto',b=>cena(b,Object.assign(novo(),{semBarra:true}),async({p,painel,abre})=>{await abre(70001);await painel.getByText('Contato no CRM').click({timeout:6000});await painel.getByText('HOTEL BEIRA RIO LTDA').first().waitFor();},{store:{recolhido:true}})],
 ];
 (async()=>{
  const b=await chromium.launch();let ruim=0;
- for(const [n,f] of T.filter(x=>x[0].includes(process.env.FILTRO||''))){try{await f(b);console.log('ok   '+n);}catch(e){ruim++;console.log('FALHA '+n+'\n     '+String(e.stack).slice(0,500));}}
+ // Quatro cenários por vez: cada um tem o próprio navegador limpo.
+ const fila=T.filter(x=>x[0].includes(process.env.FILTRO||''));
+ await Promise.all(Array.from({length:4},async()=>{for(let t;(t=fila.shift());){try{await t[1](b);console.log('ok   '+t[0]);}catch(e){ruim++;console.log('FALHA '+t[0]+'\n     '+String(e.stack).slice(0,500));}}}));
  await b.close();console.log(ruim?ruim+' falha(s)':'tudo certo');process.exit(ruim?1:0);
 })();

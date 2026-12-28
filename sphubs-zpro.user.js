@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.1.5
-// @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e põe a empresa no nome do contato com um clique
+// @version      0.2.0
+// @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique
 // @match        https://app.sphubs.com.br/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
@@ -15,7 +15,7 @@
 // @downloadURL  https://raw.githubusercontent.com/kazeeki-byte/sphubs-zpro/main/sphubs-zpro.user.js
 // ==/UserScript==
 // Separado do Gerenciador de propósito: roda no Z-PRO, e se der problema é só desligar este.
-// Única gravação: o nome do contato no Z-PRO, depois do clique. No CRM ele só lê, direto do Tampermonkey, sem abrir nenhuma página do CRM.
+// Única gravação: nome, Empresa e CPF/CNPJ do contato no Z-PRO, depois do clique. No CRM ele só lê, direto do Tampermonkey, sem abrir nenhuma página do CRM.
 // Nunca envia mensagem, não abre conversa e não marca nada como lido. Só olha a conversa que a pessoa já abriu.
 (()=>{
 'use strict';
@@ -46,17 +46,45 @@ function personName(zproName,company,crmName){
  return own&&/[a-zà-ú]/i.test(own)&&plain(own)!==plain(company)&&plain(own)!==plain(companyName(company))?own:tidy(crmName);
 }
 const joinName=(person,company)=>[tidy(person).replace(/\|/g,' '),tidy(company).replace(/\|/g,' ')].map(tidy).filter(Boolean).join(' | ');
+// CNPJ sem pontuação. Desde julho de 2026 os 12 primeiros podem ter letras; a conta do dígito é a mesma, com o código da letra menos 48.
+const bareDoc=s=>String(s??'').toUpperCase().replace(/[^0-9A-Z]/g,'');
+function formatDoc(raw){
+ const d=bareDoc(raw);
+ if(/^\d{11}$/.test(d))return d.replace(/(...)(...)(...)(..)/,'$1.$2.$3-$4');
+ if(!/^[0-9A-Z]{12}\d\d$/.test(d)||/^(.)\1+$/.test(d))return '';
+ const digit=t=>{let w=2,sum=0;for(let i=t.length-1;i>=0;i--){sum+=(t.charCodeAt(i)-48)*w;w=w===9?2:w+1;}const x=sum%11;return x<2?0:11-x;};
+ const a=digit(d.slice(0,12));if(d.slice(12)!==''+a+digit(d.slice(0,12)+a))return '';
+ return d.replace(/(..)(...)(...)(....)(..)/,'$1.$2.$3/$4-$5');
+}
+// O Z-PRO guarda campo vazio ora como null, ora como "".
+const sameField=(k,a,b)=>k==='cpf'?bareDoc(a)===bareDoc(b):(a??'')===(b??'');
+const changesOf=(contact,target)=>Object.keys(target).filter(k=>!sameField(k,contact[k],target[k]));
+// Para o registro: mostra o formato do texto sem mostrar de quem é. "Ana Reis" vira "A•• R•••".
+const mask=s=>tidy(s).replace(/[\p{L}\d]+/gu,w=>w[0]+'•'.repeat(w.length-1));
 const hasCompany=(name,company)=>!!plain(companyName(company))&&plain(name).includes(plain(companyName(company)));
 // </pure>
 
+// ---- Registro do teste, só neste navegador, até a pessoa baixar. Não guarda telefone, e-mail, CNPJ, nem nome por extenso.
+const LOG_MAX=400;let entries=GM_getValue('registro',[]);if(!Array.isArray(entries))entries=[];
+const version=typeof GM_info==='object'&&GM_info?.script?.version||'';
+function log(event,data={}){entries.push({quando:new Date().toISOString(),versao:version,evento:event,...data});entries=entries.slice(-LOG_MAX);GM_setValue('registro',entries);}
+const since=t=>Math.round(performance.now()-t);
+const route=path=>path.replace(/([?&]q=)[^&]*/,'$1#').replace(/\d+/g,'#').replace('kanban#','kanban360');
+function exportLog(){
+ const time={};for(const e of entries)if(e.evento==='pedido'){const k=e.site+' '+e.metodo+' '+e.caminho,t=time[k]??={vezes:0,falhas:0,soma:0,maior:0};t.vezes++;t.soma+=e.ms;t.maior=Math.max(t.maior,e.ms);if(!(e.status>=200&&e.status<300))t.falhas++;}
+ for(const t of Object.values(time)){t.media=Math.round(t.soma/t.vezes);delete t.soma;}
+ const url=URL.createObjectURL(new Blob([JSON.stringify({script:'SPHubs - Contatos no Z-PRO',versao:version,baixadoEm:new Date().toISOString(),navegador:navigator.userAgent,janela:[innerWidth,innerHeight],tempos:time,registro:entries},null,1)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download='sphubs-zpro-registro-'+new Date().toISOString().slice(0,16).replace(/[T:]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
 // ---- Z-PRO: usa a sessão de quem está logado, do mesmo jeito que a própria página.
-async function zpro(path,body){
+async function zpro(path,body,method=body?'POST':'GET'){
  let token='';try{token=JSON.parse(localStorage.getItem('token')||'""');}catch{}
  if(!token)throw Error('Entre no Z-PRO e recarregue a página.');
- let r;
- try{r=await fetch(API+path,{method:body?'POST':'GET',cache:'no-store',signal:AbortSignal.timeout(20000),body:body&&JSON.stringify(body),
+ let r;const at=performance.now(),done=status=>log('pedido',{site:'zpro',metodo:method,caminho:route(path),status,ms:since(at)});
+ try{r=await fetch(API+path,{method,cache:'no-store',signal:AbortSignal.timeout(20000),body:body&&JSON.stringify(body),
   headers:{Authorization:'Bearer '+token,'X-Requested-With':'XMLHttpRequest',...(body?{'Content-Type':'application/json'}:{})}});}
- catch{throw Error('O Z-PRO não respondeu. Tente de novo.');}
+ catch{done(0);throw Error('O Z-PRO não respondeu. Tente de novo.');}
+ done(r.status);
  if(r.status===401||r.status===403)throw Error('O Z-PRO recusou o acesso. Recarregue a página e tente de novo.');
  if(!r.ok)throw Error('O Z-PRO devolveu um erro ('+r.status+').');
  return r.json().catch(()=>null);
@@ -77,15 +105,17 @@ function showName(contactId,name){
 let line=Promise.resolve();
 const crm=(path,form)=>{const run=line.then(()=>crmSend(path,form));line=run.catch(()=>{});return run;};
 function crmSend(path,form){
+ const at=performance.now(),done=status=>log('pedido',{site:'crm',metodo:form?'POST':'GET',caminho:route(path),status,ms:since(at)});
  return new Promise((ok,no)=>GM_xmlhttpRequest({
   method:form?'POST':'GET',url:CRM+path,data:form&&String(form),timeout:25000,
   headers:{'X-Requested-With':'XMLHttpRequest',...(form?{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8'}:{})},
   onload:r=>{
+   done(r.status);
    if([401,403,419].includes(r.status)||/\/authentication/.test(r.finalUrl||''))return no(Object.assign(Error('Entre no CRM neste navegador e tente de novo.'),{login:true}));
    if(r.status<200||r.status>299)return no(Error('O CRM devolveu um erro ('+r.status+').'));
    ok(r.responseText);
   },
-  onerror:()=>no(Error('Não consegui falar com o CRM.')),ontimeout:()=>no(Error('O CRM demorou para responder. Tente de novo.')),
+  onerror:()=>{done(0);no(Error('Não consegui falar com o CRM.'));},ontimeout:()=>{done(0);no(Error('O CRM demorou para responder. Tente de novo.'));},
  }));
 }
 const asJSON=t=>{try{return JSON.parse(t);}catch{throw Error('Entre no CRM neste navegador e tente de novo.');}};
@@ -120,6 +150,15 @@ async function contactsByPhone(number){
 async function searchCompanies(text){
  return (await crmTable('clients/table',text,15)).map(r=>{const a=html(r[2]).querySelector('a[href*="clients/client/"]');return {client:/client\/(\d+)/.exec(a?.getAttribute('href')||'')?.[1],company:tidy(a?.textContent)};}).filter(c=>c.client&&c.company);
 }
+// CNPJ do cadastro da empresa. A página é lida como texto: nada dela é executado. {text:''} = o CRM não tem um CNPJ válido.
+const docs=new Map();
+async function clientDoc(client){
+ if(docs.has(client))return docs.get(client);
+ const at=performance.now(),vat=html(await crm('clients/client/'+client)).querySelector('input[name="vat"]');
+ if(!vat)throw Error('Não achei o CNPJ na ficha da empresa.');
+ const raw=vat.getAttribute('value')||'',doc={text:formatDoc(raw),invalid:!!bareDoc(raw)&&!formatDoc(raw)};
+ log('cnpj',{empresa:client,preenchido:!!bareDoc(raw),caracteres:bareDoc(raw).length,valido:!!doc.text,ms:since(at)});docs.set(client,doc);return doc;
+}
 // Cards com este telefone, abertos ou não. Serve para o lead que ainda não virou cliente.
 async function cardsByPhone(number){
  const k=phoneKey(number);if(!k)return [];
@@ -151,7 +190,7 @@ button,a.b{font:inherit;font-weight:700;border:0;border-radius:12px;min-height:4
 header button{background:none}.go{background:var(--main);color:var(--on-main);min-height:50px}button:disabled{background:var(--soft);color:var(--dim);cursor:default}
 button.pick{display:block;text-align:left;padding:10px 14px;background:none;border:1px solid var(--dim);width:100%}
 .box{border-radius:14px;padding:14px 16px;background:var(--soft)}.box.ok{background:hsl(var(--good)/.16);box-shadow:inset 3px 0 hsl(var(--good))}.box.warn{background:hsl(var(--warn)/.14);box-shadow:inset 3px 0 hsl(var(--warn))}.box strong{display:block;font-size:18px;line-height:1.3}
-table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:8px 8px 8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-weight:400;color:var(--dim)}td{font-weight:600}th:first-child{width:78px}
+table{color:inherit;width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:8px 8px 8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-weight:400;color:var(--dim)}td{font-weight:600}th:first-child{width:78px}
 label{display:block;font-weight:600}input{font:inherit;width:100%;min-height:46px;margin-top:4px;padding:0 12px;border:1px solid var(--dim);border-radius:12px;background:none;color:var(--fg)}
 small{font-size:14px;color:var(--dim)}h2{font-size:16px;margin:6px 0 0}p{margin:0}`;
 const box=document.createElement('section');box.className='p';box.setAttribute('aria-label','Contato no CRM');root.append(style,box);
@@ -164,7 +203,7 @@ const on=()=>location.pathname.startsWith('/atendimento')&&!folded;
 function set(next){S={...S,...next};draw();}
 // Lê o contato da conversa aberta e procura o telefone no CRM.
 async function load(){
- const run=++seq,ticket=openTicket;
+ const run=++seq,ticket=openTicket,at=performance.now();
  if(!ticket)return set({view:'empty'});
  S={view:'loading'};draw();
  try{
@@ -178,29 +217,47 @@ async function load(){
   const clients=[...new Map(found.map(f=>[f.client,f])).values()],saved=GM_getValue('empresa-'+c.id,null);
   const known=saved&&clients.find(f=>f.client===saved.client)||(clients.length===1?clients[0]:!clients.length&&saved);
   set({view:'ready',found,clients,cards:null,cardsError:''});
+  log('busca',{contato:c.id,contatosNoCrm:found.length,empresas:clients.length,escolhaLembrada:!!saved,nomeZpro:mask(c.name),nomesCrm:found.map(f=>mask(f.name)).slice(0,5),zproTem:{empresa:!!c.businessName,cnpj:!!c.cpf,email:!!c.email},ms:since(at)});
   if(known)choose(known,false);
   const cards=await cardsByPhone(c.number).catch(e=>e);if(run!==seq)return;
+  log('cards',{contato:c.id,achados:cards instanceof Error?null:cards.length,erro:cards.message,msDesdeAbrir:since(at)});
   set(cards instanceof Error?{cardsError:cards.message}:{cards});
- }catch(e){if(run===seq)set({view:'error',error:e.message});}
+ }catch(e){log('erro',{onde:'busca',texto:e.message,ms:since(at)});if(run===seq)set({view:'error',error:e.message});}
 }
 function choose(c,remember=true){
- const crmName=S.found.find(f=>f.client===c.client)?.name||'';
+ const crmName=S.found.find(f=>f.client===c.client)?.name||'',now=S.contact.name,rest=tidy(now.split('|').slice(1).join(' '));
  if(remember)GM_setValue('empresa-'+S.contact.id,{client:c.client,company:c.company});
- set({company:c,person:personName(S.contact.name,c.company,crmName),label:companyName(c.company),result:null,options:null,changing:false,copied:false});
+ // Se o nome já traz a empresa, fica como está.
+ set({company:c,person:personName(now,c.company,crmName),label:rest&&hasCompany(rest,c.company)?rest:companyName(c.company),result:null,options:null,changing:false,copied:false,doc:null,docError:''});
+ const run=seq,mine=()=>run===seq&&S.company===c;
+ clientDoc(c.client).then(doc=>{if(mine())set({doc});},e=>{log('erro',{onde:'cnpj',empresa:c.client,texto:e.message});if(mine())set({docError:e.message});});
 }
-// Grava o nome e só diz que gravou depois de reler. Se alguém mudou o contato nesse meio tempo, não grava.
-async function rename(name,undoing){
- const run=seq,was=S.contact;set({saving:true,result:null});
+const FIELDS={name:'Nome',businessName:'Empresa',cpf:'CNPJ'};
+// O que o contato deve ter. Sem CNPJ válido no CRM, o do Z-PRO fica como está.
+const wanted=()=>({name:joinName(S.person,S.label),businessName:tidy(S.company.company),...(S.doc?.text?{cpf:S.doc.text}:{})});
+// Campos que o próprio Z-PRO atualiza sozinho e não dizem nada sobre a gravação.
+const OWN=/^(updatedAt|profilePicUrl|pushname|isWAContact|aiSummary.*)$/;
+const flat=v=>Array.isArray(v)?JSON.stringify(v.map(x=>JSON.stringify(x)).sort()):JSON.stringify(v??'');
+// Grava só o que muda e só diz que gravou depois de reler. Se alguém mudou o contato nesse meio tempo, não grava.
+async function save(target,undoing){
+ const run=seq,was=S.contact,at=performance.now(),fields=changesOf(was,target),before=Object.fromEntries(fields.map(k=>[k,was[k]??'']));set({saving:true,result:null});
+ const info={contato:was.id,empresa:S.company?.client,desfazer:!!undoing,campos:fields};
  try{
   const now=await zpro('/contacts/'+was.id);
-  if(now?.name!==was.name||now?.number!==was.number)throw Error('O contato mudou enquanto você via. Nada foi gravado. Abra a conversa de novo.');
-  let failed='';await zpro('/contactsUpdateName/'+was.id,{name}).catch(e=>{failed=e.message;});
+  if(!now||now.number!==was.number||Object.keys(FIELDS).some(k=>!sameField(k,now[k],was[k])))throw Error('O contato mudou enquanto você via. Nada foi gravado. Abra a conversa de novo.');
+  let failed='';const sent=performance.now(),onlyName=fields.length===1&&fields[0]==='name';
+  // O mesmo pedido do formulário "Editar Contato", só com o que muda. O que não vai no pedido o Z-PRO não mexe, e isso é conferido abaixo.
+  await (onlyName?zpro('/contactsUpdateName/'+was.id,{name:target.name}):zpro('/contacts/'+was.id,{number:now.number,name:target.name??now.name,...Object.fromEntries(fields.map(k=>[k,target[k]]))},'PUT')).catch(e=>{failed=e.message;});
+  info.msGravar=since(sent);
   const after=await zpro('/contacts/'+was.id).catch(()=>null);
-  if(!after)throw Error('Não deu para confirmar se gravou. Confira o nome no Z-PRO.');
-  if(after.name!==name)throw Error(failed||'O Z-PRO não gravou o nome novo. Ele continua como estava.');
-  const shown=showName(was.id,name);if(run!==seq)return;
-  set({saving:false,contact:after,result:{ok:true,shown,undone:undoing,before:undoing?null:was.name}});
- }catch(e){if(run===seq)set({saving:false,result:{ok:false,text:e.message}});}
+  if(!after)throw Error('Não deu para confirmar se gravou. Confira o contato no Z-PRO.');
+  const saved=fields.filter(k=>sameField(k,after[k],target[k])),lost=fields.filter(k=>!saved.includes(k));
+  const others=[...new Set([...Object.keys(now),...Object.keys(after)])].filter(k=>!fields.includes(k)&&!OWN.test(k)&&flat(now[k])!==flat(after[k]));
+  const shown=!saved.includes('name')||showName(was.id,target.name);
+  log('gravacao',{...info,gravados:saved,naoGravados:lost,outrosCamposQueMudaram:others,nomeEnviado:mask(target.name),nomeLido:mask(after.name),apareceuNaTela:shown,erro:failed||undefined,ms:since(at)});
+  if(run!==seq)return;
+  set({saving:false,contact:after,result:{ok:!lost.length,undone:undoing,shown,saved,lost,others,text:failed,before:undoing||!saved.length?null:Object.fromEntries(saved.map(k=>[k,before[k]]))}});
+ }catch(e){log('gravacao',{...info,gravados:[],erro:e.message,ms:since(at)});if(run===seq)set({saving:false,result:{ok:false,lost:fields,saved:[],others:[],text:e.message}});}
 }
 async function findCompany(text){
  const run=seq;set({searching:true,options:null,searchError:'',searchText:text});
@@ -223,17 +280,28 @@ function readyView(){
   if(!S.clients.length||S.changing)out.push(searchForm());
   return [...out,...cardsView()];
  }
- const inCrm=S.found.filter(f=>f.client===k.client),p=inCrm[0],right=hasCompany(c.name,k.company),r=S.result;
- if(r)out.push(r.ok?note('ok',r.undone?'Nome antigo de volta':'Nome atualizado no Z-PRO',c.name+(r.shown?'':'. Aperte F5 para ver o nome novo na lista.')):note('warn','Não gravei',r.text));
- if(r?.ok&&r.before)out.push(btn('Desfazer',()=>rename(r.before,true)));
- if(!r)out.push(right&&inCrm.length?note('ok','Os dois cadastros batem',''):note('warn','Falta acertar o cadastro',[!right&&'O nome no Z-PRO está sem a empresa.',!inCrm.length&&'Este telefone ainda não está nesta empresa no CRM.'].filter(Boolean).join(' ')));
+ const inCrm=S.found.filter(f=>f.client===k.client),p=inCrm[0],r=S.result,names=l=>l.map(f=>FIELDS[f]).join(', ');
+ const reading=!S.doc&&!S.docError,lacks=[!hasCompany(c.name,k.company)&&'empresa no nome',!sameField('businessName',c.businessName,tidy(k.company))&&'campo Empresa',S.doc?.text&&!sameField('cpf',c.cpf,S.doc.text)&&'CNPJ'].filter(Boolean);
+ if(r){
+  if(r.ok)out.push(note('ok',r.undone?'Voltou como estava':'Contato atualizado no Z-PRO',names(r.saved)+(r.shown?'.':'. Aperte F5 para ver o nome novo na lista.')));
+  else out.push(note('warn',r.saved.length?'Gravei só uma parte':'Não gravei',(r.saved.length?'Gravado: '+names(r.saved)+'. Faltou: '+names(r.lost)+'. ':'')+(r.text||'O Z-PRO não aceitou a mudança.')));
+  if(r.others.length)out.push(note('warn','Outros campos também mudaram','Confira o contato no Z-PRO: '+r.others.join(', ')+'.'));
+  if(r.before)out.push(btn('Desfazer',()=>save(r.before,true)));
+ }else if(reading)out.push(el('p',{role:'status'},'Lendo o CNPJ no CRM…'));
+ else out.push(!lacks.length&&inCrm.length?note('ok','Os dois cadastros batem',''):note('warn','Falta acertar o cadastro',[lacks.length&&'Falta no Z-PRO: '+lacks.join(', ')+'.',!inCrm.length&&'Este telefone ainda não está nesta empresa no CRM.'].filter(Boolean).join(' ')));
+ const doc=t=>t&&t.includes('/')?[t.split('/')[0]+'/',el('wbr'),t.split('/')[1]]:t;
  const line=(h,a,b)=>el('tr',{},el('th',{scope:'row'},h),el('td',{},a||'Não consta'),el('td',{},b||'Não consta'));
  out.push(el('table',{},el('tr',{},el('th'),el('th',{scope:'col'},'No Z-PRO'),el('th',{scope:'col'},'No CRM')),
-  line('Nome',c.name,p?.name&&p.name+(p.active?'':' (inativo)')),line('Empresa',right?companyName(k.company):'',k.company),line('E-mail',c.email,p?.email)));
- const person=el('input',{value:S.person}),label=el('input',{value:S.label}),show=el('p'),save=btn('',()=>rename(joinName(S.person,S.label)),'go');
- const fresh=()=>{S.person=person.value;S.label=label.value;const n=joinName(S.person,S.label);show.textContent='Vai ficar: '+n;save.textContent=S.saving?'Gravando…':n===c.name?'O nome já está assim':'Atualizar no Z-PRO';save.disabled=!!S.saving||!tidy(S.person)||!tidy(S.label)||n===c.name;};
+  line('Nome',c.name,p?.name&&p.name+(p.active?'':' (inativo)')),line('Empresa',c.businessName,k.company),line('CNPJ',doc(c.cpf),S.docError?'Não consegui ler':reading?'Lendo…':S.doc.invalid?'Inválido no CRM':doc(S.doc.text)),line('E-mail',c.email,p?.email)));
+ if(S.docError)out.push(btn('Tentar ler o CNPJ de novo',()=>choose(k,false)));
+ const person=el('input',{value:S.person}),label=el('input',{value:S.label}),show=el('div',{style:'display:grid;gap:4px'}),go=btn('',()=>save(wanted()),'go');
+ const fresh=()=>{
+  S.person=person.value;S.label=label.value;const t=wanted(),diff=changesOf(c,t);
+  show.replaceChildren(el('p',{},'Vai ficar: '+t.name),...diff.filter(f=>f!=='name').map(f=>el('p',{},FIELDS[f]+': '+(c[f]?c[f]+' → ':'')+t[f])));
+  go.textContent=S.saving?'Gravando…':reading?'Lendo o CNPJ…':diff.length?'Atualizar no Z-PRO':'O contato já está assim';go.disabled=!!S.saving||reading||!tidy(S.person)||!tidy(S.label)||!diff.length;
+ };
  person.oninput=label.oninput=fresh;fresh();
- out.push(el('label',{},'Pessoa',person),el('label',{},'Empresa',label),show,save,el('small',{},'O nome muda para todos que usam o Z-PRO.'));
+ out.push(el('label',{},'Pessoa',person),el('label',{},'Empresa no nome',label),show,go,el('small',{},'A mudança vale para todos que usam o Z-PRO.'));
  if(!inCrm.length)out.push(el('h2',{},'No CRM'),el('p',{},'Inclua a pessoa nos contatos da empresa. O CRM pede o e-mail.'),
   btn(S.copied?'Copiado':'Copiar nome e telefone',async()=>{try{await navigator.clipboard.writeText(tidy(S.person)+'\t'+c.number);set({copied:true});}catch{set({copied:false});}}));
  out.push(el('a',{className:'b',href:CRM+'clients/client/'+k.client+'?group=contacts',target:'_blank',rel:'noopener noreferrer'},'Abrir contatos da empresa no CRM'),
@@ -285,7 +353,7 @@ function draw(){
   :[el('p',{},'Abra uma conversa para ver o cadastro no CRM.')];
  // Uma resposta que chega no meio da digitação não pode tirar o cursor do campo.
  const top=box.querySelector('main')?.scrollTop||0,at=[...box.querySelectorAll('input')].indexOf(root.activeElement),caret=root.activeElement?.selectionStart;
- box.replaceChildren(head,el('main',{},body));box.querySelector('main').scrollTop=top;
+ box.replaceChildren(head,el('main',{},body,entries.length>0&&el('div',{style:'border-top:1px solid var(--line);padding-top:14px;display:grid;gap:8px'},btn('Baixar registro do teste (JSON)',exportLog),el('small',{},'Tempos e resultados, sem telefone, e-mail ou nome por extenso.'))));box.querySelector('main').scrollTop=top;
  const again=at>=0&&box.querySelectorAll('input')[at];if(again){again.focus();again.setSelectionRange(caret,caret);}
 }
 document.body.append(host);draw();if(on()&&openTicket)load();
