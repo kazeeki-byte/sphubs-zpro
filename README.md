@@ -1,9 +1,10 @@
 # SPHubs - Contatos no Z-PRO
 
-Script do Tampermonkey. Ao lado da conversa aberta no Z-PRO, procura o telefone no CRM, mostra a empresa e os cards, e põe a empresa no nome do contato com um clique ("Joana | Hotel Beira Rio"), com Desfazer.
+Script do Tampermonkey. Ao lado da conversa aberta no Z-PRO, procura o telefone no CRM, mostra a empresa e os cards, e com um clique grava no contato o nome ("Joana | Hotel Beira Rio"), a Empresa e o CNPJ, com Desfazer.
 
-- A única gravação é o nome do contato no Z-PRO, só com clique. No CRM ele só lê.
+- A única gravação é nome, Empresa e CPF/CNPJ do contato no Z-PRO, só com clique. No CRM ele só lê.
 - Não envia mensagem e não abre conversa.
+- "Baixar registro do teste (JSON)" salva tempos e resultados no computador de quem usa. O script não manda o registro para lugar nenhum.
 
 ## Instalar
 
