@@ -12,7 +12,8 @@ const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:''
 function loja(tickets){
  let st;const pinta=()=>{for(const t of st.tickets)for(const d of document.querySelectorAll('[role=button]'))if(d.innerText.includes('#'+t.id))d.firstElementChild.textContent=t.contact.name;document.querySelector('h1').textContent=st.currentTicket?.contact.name||'';};
  st={tickets,currentTicket:null,updateTicket:n=>{const f=t=>t?.id===n.id?{...t,...n}:t;st={...st,tickets:st.tickets.map(f),currentTicket:f(st.currentTicket)};pinta();}};
- window.abriu=id=>{st={...st,currentTicket:st.tickets.find(t=>t.id===id)};pinta();};window.loja=()=>st;
+ window.abriu=id=>{st={...st,currentTicket:st.tickets.find(t=>t.id===id)};pinta();if(window.semBarra)return;
+  document.querySelector('#barra')?.remove();document.body.insertAdjacentHTML('beforeend',`<div id="barra" style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid;font:14px sans-serif"><div style="display:flex;min-width:0;flex:1"><div style="min-width:0"><h3 style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${st.currentTicket.contact.name}</h3><p style="margin:0;white-space:nowrap;overflow:hidden">#${id} · Caio</p></div></div><div style="display:flex;flex:none">${'<button style="width:32px;height:32px">i</button>'.repeat(10)}</div></div>`);};window.loja=()=>st;
  const need=()=>({l:{getState:()=>st}});need.m={1:()=>{},2:()=>({'updateTicket:':1,'signalTicketListRefresh:':1})};
  window.webpackChunk_N_E={push:c=>c[2](need)};
 }
@@ -21,7 +22,7 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
  const ctx=await browser.newContext({viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.on('pageerror',e=>erros.push(e.message));
  await p.route('**/*',async r=>{
   const q=r.request(),u=new URL(q.url()),json=(b,status=200)=>r.fulfill({status,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(b)});
-  if(u.host==='app.sphubs.com.br')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<body style="margin:0"><script>localStorage.token=JSON.stringify("abc")</script>'+'<h1></h1>'+Object.entries(s.tickets).map(([t,c])=>`<div role="button" onclick="window.abriu?.(${t});fetch('https://api1.sphubs.com.br/messages/${t}?pageNumber=1')"><span>${s.contacts[c].name}</span> <span>#${t}</span></div>`).join('')+(s.semLoja?'':`<script>(${loja})(${JSON.stringify(Object.entries(s.tickets).map(([t,c])=>({id:+t,contactId:c,name:s.contacts[c].name,unreadMessages:2,contact:{...s.contacts[c]}})))})</script>`)});
+  if(u.host==='app.sphubs.com.br')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<body style="margin:0"><script>localStorage.token=JSON.stringify("abc")</script>'+'<h1></h1>'+(s.semBarra?'<textarea></textarea>':'')+Object.entries(s.tickets).map(([t,c])=>`<div role="button" onclick="window.abriu?.(${t});fetch('https://api1.sphubs.com.br/messages/${t}?pageNumber=1')"><span>${s.contacts[c].name}</span> <span>#${t}</span></div>`).join('')+(s.semLoja?'':`<script>window.semBarra=${!!s.semBarra};(${loja})(${JSON.stringify(Object.entries(s.tickets).map(([t,c])=>({id:+t,contactId:c,name:s.contacts[c].name,unreadMessages:2,contact:{...s.contacts[c]}})))})</script>`)});
   if(u.host!=='api1.sphubs.com.br'){s.outros.push(u.href);return r.abort();}
   if(q.method()==='OPTIONS')return json({});
   const [,rota,id]=u.pathname.split('/');
@@ -100,8 +101,21 @@ const T=[
 ['digitar enquanto os cards chegam não perde o texto',b=>cena(b,Object.assign(novo(),{slow:400}),async({painel,abre,diz})=>{await abre(70001);await diz('Vai ficar');const c=painel.locator('input').first();await c.focus();await c.press('End');await c.pressSequentially(' Lima da Silva',{delay:60});await diz('RNV, Proposta');await diz('Vai ficar: Carlos Lima da Silva | HOTEL BEIRA RIO');})],
 ['abre espaço ao lado e recolhe',b=>cena(b,novo(),async({p,s,painel,abre})=>{
  const m=()=>p.evaluate(()=>document.body.style.marginRight);assert.equal(await m(),'360px');await painel.getByText('Recolher').click();assert.equal(await m(),'');
- await abre(70001);await p.waitForTimeout(300);assert.equal(s.crm.length,0,'recolhido não consulta o CRM');await painel.getByText('Contato no CRM').click();await painel.getByText('HOTEL BEIRA RIO LTDA').waitFor();
+ const botao=p.locator('#sphubs-zpro-abrir button');assert.equal(await botao.count(),0,'sem conversa não tem botão');
+ await abre(70001);await botao.waitFor();assert.equal(await painel.isVisible(),false);assert.equal(s.crm.length,0,'recolhido não consulta o CRM');
+ await abre(70002);await botao.waitFor();assert.equal(await botao.count(),1,'troca de conversa');await abre(70001);
+ await botao.click();await painel.getByText('HOTEL BEIRA RIO LTDA').waitFor();assert.equal(await botao.count(),0);assert.equal(await m(),'360px');
 })],
+['botão no topo não cobre nada, com nome comprido e janela estreita',b=>{const s=novo();s.contacts[1].name='Maria Aparecida dos Santos | COMERCIO DE ALIMENTOS E BEBIDAS BEIRA RIO';return cena(b,s,async({p,abre})=>{
+ await abre(70001);const botao=p.locator('#sphubs-zpro-abrir button');await botao.waitFor();
+ for(const [w,texto] of [[1400,'Contato no CRM'],[900,'Contato no CRM'],[560,'CRM']]){
+  await p.setViewportSize({width:w,height:700});await p.waitForTimeout(700);assert.equal(await botao.textContent(),texto);
+  const r=await p.evaluate(()=>{const q=e=>e.getBoundingClientRect(),b=q(document.querySelector('#sphubs-zpro-abrir'));return {nome:q(document.querySelector('#barra h3')).right<=b.left,icone:q(document.querySelector('#barra button')).left>=b.right,cabe:q(document.querySelector('#barra')).right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth};});
+  assert.deepEqual(r,{nome:true,icone:true,cabe:true},'largura '+w);
+  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'topo-'+w+'.png')});
+ }
+},{store:{recolhido:true}});}],
+['barra do Z-PRO mudou: o botão volta para o canto',b=>cena(b,Object.assign(novo(),{semBarra:true}),async({p,painel,abre})=>{await abre(70001);await painel.getByText('Contato no CRM').click({timeout:6000});await painel.getByText('HOTEL BEIRA RIO LTDA').waitFor();},{store:{recolhido:true}})],
 ];
 (async()=>{
  const b=await chromium.launch();let ruim=0;

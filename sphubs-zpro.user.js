@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.1.2
+// @version      0.1.3
 // @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e põe a empresa no nome do contato com um clique
 // @match        https://app.sphubs.com.br/*
 // @run-at       document-idle
@@ -244,11 +244,36 @@ function cardsView(){
 }
 // Abre espaço ao lado, em vez de cobrir a conversa e o botão de enviar.
 function makeRoom(){document.body.style.marginRight=on()&&innerWidth>=1100?'360px':'';}
+// Recolhido, o botão fica na barra do topo da conversa, antes dos ícones: a barra encurta o nome em vez de cobrir alguma coisa.
+const opener=document.createElement('span');opener.id='sphubs-zpro-abrir';opener.style.cssText='flex:none;margin-right:6px';
+const openerBtn=btn('Contato no CRM',()=>fold(false));openerBtn.setAttribute('aria-label','Abrir Contato no CRM');
+const openerStyle=document.createElement('style');openerStyle.textContent=':host{all:initial}button{font:700 13px/1 Inter,system-ui,sans-serif;border:0;border-radius:8px;height:32px;padding:0 12px;cursor:pointer;background:#e3efed;color:#0b4a42;white-space:nowrap}:focus-visible{outline:3px solid #f2a516;outline-offset:1px}';
+opener.attachShadow({mode:'closed'}).append(openerStyle,openerBtn);
+// A barra é o bloco que tem, de um lado, o nome com "#número" embaixo e, do outro, os ícones.
+function talkIcons(){
+ for(const p of document.querySelectorAll('h3 + p')){
+  if(!/^#\d+/.test(p.textContent))continue;
+  for(let b=p.parentElement,i=0;b&&i<5;b=b.parentElement,i++){const last=b.lastElementChild;if(last&&!last.contains(p)&&last.querySelectorAll('button').length>2)return last;}
+ }
+ return null;
+}
+let missed=0;
+function placeOpener(){
+ const icons=folded&&location.pathname.startsWith('/atendimento')&&talkIcons();
+ if(icons){
+  if(icons.firstChild!==opener)icons.prepend(opener);
+  const label=icons.parentElement.clientWidth<640?'CRM':'Contato no CRM';if(openerBtn.textContent!==label)openerBtn.textContent=label;
+ }else opener.remove();
+ // Se o Z-PRO mudar a barra e o botão não achar lugar, ele volta para o canto em vez de sumir.
+ missed=folded&&!icons&&document.querySelector('textarea')?missed+1:0;
+ box.style.display=folded&&missed<4?'none':'';
+}
+function fold(yes){folded=yes;missed=0;GM_setValue('recolhido',folded);draw();if(!folded)load();}
 function draw(){
  const here=location.pathname.startsWith('/atendimento');host.style.display=here?'':'none';
- makeRoom();
+ makeRoom();placeOpener();
  box.classList.toggle('away',folded);
- const head=el('header',{},folded?null:el('strong',{},'Contato no CRM'),btn(folded?'Contato no CRM':'Recolher',()=>{folded=!folded;GM_setValue('recolhido',folded);draw();if(!folded)load();}));
+ const head=el('header',{},folded?null:el('strong',{},'Contato no CRM'),btn(folded?'Contato no CRM':'Recolher',()=>fold(!folded)));
  if(folded)return box.replaceChildren(head);
  const v=S.view,body=v==='ready'?readyView():v==='loading'?[el('p',{role:'status'},(S.contact?.name?S.contact.name+'. ':'')+'Procurando no CRM…')]
   :v==='error'?[note('warn','Não consegui conferir',S.error),btn('Tentar de novo',load,'go'),/Entre no CRM/.test(S.error)&&el('a',{className:'b',href:CRM,target:'_blank',rel:'noopener noreferrer'},'Abrir o CRM')]
@@ -262,6 +287,7 @@ function draw(){
 }
 document.body.append(host);draw();if(on()&&openTicket)load();
 // O Z-PRO troca de tela sem recarregar.
+setInterval(placeOpener,500);
 let path=location.pathname;setInterval(()=>{if(location.pathname!==path){path=location.pathname;draw();}if(!host.isConnected)document.body.append(host);},1000);
 addEventListener('resize',makeRoom);
 })();
