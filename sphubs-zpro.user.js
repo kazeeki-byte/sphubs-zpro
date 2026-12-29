@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.3.1
-// @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique
+// @version      0.4.0
+// @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique. Na tela Contatos, inicia o atendimento de RNV ou Comercial
 // @match        https://app.sphubs.com.br/*
 // @match        https://app.crmsphubs.com.br/admin/*
 // @run-at       document-idle
@@ -18,9 +18,9 @@
 // @downloadURL  https://raw.githubusercontent.com/kazeeki-byte/sphubs-zpro/main/sphubs-zpro.user.js
 // ==/UserScript==
 // Separado do Gerenciador de propósito: roda no Z-PRO, e se der problema é só desligar este.
-// Única gravação: nome, Empresa e CPF/CNPJ do contato no Z-PRO, depois do clique. No CRM ele só lê, direto do Tampermonkey.
+// Grava só depois do clique e só no Z-PRO: nome, Empresa e CPF/CNPJ do contato, e o início do atendimento pelos botões RNV e Comercial. No CRM ele só lê, direto do Tampermonkey.
 // Nas páginas do CRM ele só espera o pedido de abrir um card: não lê nem muda a página.
-// Nunca envia mensagem, não abre conversa e não marca nada como lido. Só olha a conversa que a pessoa já abriu.
+// Nunca envia mensagem e não marca nada como lido. Só abre conversa pelos botões RNV e Comercial; fora isso, olha a que a pessoa já abriu.
 (()=>{
 'use strict';
 const API='https://api1.sphubs.com.br',CRM='https://app.crmsphubs.com.br/admin/';
@@ -106,7 +106,7 @@ async function zpro(path,body,method=body?'POST':'GET'){
  catch{done(0);throw Error('O Z-PRO não respondeu. Tente de novo.');}
  done(r.status);
  if(r.status===401||r.status===403)throw Error('O Z-PRO recusou o acesso. Recarregue a página e tente de novo.');
- if(!r.ok)throw Error('O Z-PRO devolveu um erro ('+r.status+').');
+ if(!r.ok)throw Object.assign(Error('O Z-PRO devolveu um erro ('+r.status+').'),{status:r.status,data:await r.json().catch(()=>null)});
  return r.json().catch(()=>null);
 }
 // O Z-PRO não avisa a própria tela quando o nome muda. Aqui o nome já conferido entra na lista e no topo da conversa, pela função que a página usa.
@@ -440,9 +440,81 @@ function draw(){
  box.replaceChildren(head,el('main',{},body,entries.length>0&&el('div',{style:'border-top:1px solid var(--line);padding-top:14px;display:grid;gap:8px'},btn('Baixar registro do teste (JSON)',exportLog),el('small',{},'Tempos e resultados, sem telefone, e-mail ou nome por extenso.'))));box.querySelector('main').scrollTop=top;
  const again=at>=0&&box.querySelectorAll('input')[at];if(again){again.focus();again.setSelectionRange(caret,caret);}
 }
-document.body.append(host);draw();if(on()&&openTicket)load();
+// ---- Botões RNV e Comercial na tela Contatos: o mesmo pedido da janela "Iniciar atendimento" do site, já com número, fila e atendente.
+// Procura pelo nome, porque o número interno muda se a conexão for refeita. O atendente é quem está logado.
+const STARTS=[{label:'RNV',line:'C3R1',queue:'Renovação_Old'},{label:'Comercial',line:'C1-A',queue:'Vendas'}];
+const alertHost=document.createElement('div');alertHost.id='sphubs-zpro-aviso';alertHost.style.display='none';
+const alertBox=el('div',{className:'t',role:'status'}),alertStyle=document.createElement('style');
+alertStyle.textContent=TEMA+'.t{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);width:min(460px,calc(100vw - 32px));box-sizing:border-box;padding:16px 18px;border-radius:14px;background:var(--bg);color:var(--fg);border:1px solid var(--line);box-shadow:0 12px 32px #0006;font:15px/1.45 Inter,system-ui,sans-serif;z-index:2147483001}.t div{display:flex;gap:8px;margin-top:12px}button{font:600 14px Inter,system-ui,sans-serif;min-height:40px;padding:0 14px;border:0;border-radius:10px;background:var(--soft);color:var(--fg);cursor:pointer}.go{background:var(--main);color:var(--on-main)}';
+alertHost.attachShadow({mode:'closed'}).append(alertStyle,alertBox);document.body.append(alertHost);
+const hideAlert=()=>{alertHost.style.display='none';};
+function showAlert(text,ticket){alertBox.replaceChildren(text,el('div',{},ticket&&btn('Abrir essa conversa',()=>goTicket(ticket),'go'),btn('Fechar',hideAlert)));alertHost.style.display='';}
+// Troca de tela pelo roteador da própria página, sem recarregar. Se ele não estiver lá, vai pelo endereço.
+function goTicket(id){hideAlert();const to='/atendimento?ticketId='+digits(id);try{unsafeWindow.next.router.push(to);}catch{location.href=to;}}
+// Os números e as filas levam uns 2 s para vir. São lidos quando a tela abre e de novo quando o mouse chega ao botão, para o clique não esperar.
+let lists=null,reading=null;
+const age=()=>lists?Date.now()-lists.at:Infinity;
+const freshLists=()=>reading??=(async()=>{
+ const [w,q]=await Promise.all([zpro('/whatsapp'),zpro('/queue')]);
+ if(!Array.isArray(w)||!Array.isArray(q))throw Error('O Z-PRO respondeu num formato diferente do esperado.');
+ return lists={at:Date.now(),lines:w.filter(x=>!x.isDeleted),queues:q};
+})().finally(()=>{reading=null;});
+const warmLists=()=>{if(age()>60000)freshLists().catch(()=>{});};
+const readLists=async()=>age()<300000?lists:freshLists();
+// O 409 diz que já existe conversa. O atendimento vem no corpo, às vezes como texto.
+function existingTicket(e){
+ if(e.status!==409)return null;let t=e.data?.ticket||e.data?.message||e.data?.error;
+ if(typeof t==='string')try{t=JSON.parse(t);}catch{return null;}
+ return t?.id?t:null;
+}
+let starting=false;
+async function startTicket(contactId,kind,button){
+ if(starting)return;starting=true;hideAlert();button.disabled=true;button.textContent='Abrindo…';
+ const at=performance.now(),end=(result,extra)=>log('iniciar',{botao:kind.label,contato:contactId,resultado:result,...extra,ms:since(at)});
+ try{
+  const me=Number(digits(localStorage.getItem('userId')));if(!me)throw Error('Entre no Z-PRO e recarregue a página.');
+  const {lines,queues}=await readLists(),line=lines.find(x=>plain(x.name).endsWith(plain(kind.line))),queue=queues.find(x=>plain(x.queue)===plain(kind.queue));
+  if(!line)throw Error('Não achei o número '+kind.line+' no Z-PRO.');
+  if(!queue)throw Error('Não achei a fila '+kind.queue+' no Z-PRO.');
+  if(line.status!=='CONNECTED'){lists=null;throw Error('O número '+kind.line+' está desconectado no Z-PRO.');}
+  let t,old=null;
+  try{const made=await zpro('/tickets',{contactId,isActiveDemand:true,userId:me,channel:line.type,channelId:line.id,status:'open',queueId:queue.id});t=made?.ticket||made;}
+  catch(e){
+   old=t=existingTicket(e);
+   if(!t){
+    // Sem resposta não dá para saber se o Z-PRO iniciou: repetir sozinho poderia abrir dois.
+    if(!e.status&&/não respondeu/.test(e.message))throw Object.assign(Error('O Z-PRO não respondeu. Pode ter iniciado: confira em Atendimento antes de clicar de novo.'),{whole:true});
+    throw e;
+   }
+  }
+  if(!t?.id)throw Object.assign(Error('O Z-PRO não informou a conversa. Pode ter iniciado: confira em Atendimento antes de clicar de novo.'),{whole:true});
+  if(old){
+   const other=old.userId!=null&&Number(old.userId)!==me,where=old.whatsappId!=null&&Number(old.whatsappId)!==Number(line.id)&&(lines.find(x=>Number(x.id)===Number(old.whatsappId))?.name||'outro número');
+   if(other){end('de outra pessoa');return showAlert('Este contato já está em atendimento com '+(tidy(old.user?.name)||'outra pessoa')+(where?', no número '+where:'')+'. Não mexi na conversa.');}
+   if(where){end('em outro número');return showAlert('Este contato já tem conversa no número '+where+'. Não iniciei outra pelo '+kind.line+'.',old.id);}
+   // O mesmo que o site faz com uma conversa pendente: quem clicou assume, na fila escolhida.
+   const change={...(old.status==='pending'?{status:'open',userId:me,queueId:queue.id}:{}),...(old.whatsappId==null?{whatsapp:line.id}:{})};
+   if(Object.keys(change).length)try{await zpro('/tickets/'+old.id,change,'PUT');}catch(e){end('não assumiu',{erro:e.message});return showAlert('Este contato já tem uma conversa esperando, mas não consegui assumir. '+e.message,old.id);}
+  }
+  end(old?'já existia':'iniciado',{situacao:old?.status});goTicket(t.id);
+ }catch(e){end('erro',{erro:e.message});showAlert(e.whole?e.message:'Não iniciei o atendimento. '+e.message);}
+ finally{starting=false;button.disabled=false;button.textContent=kind.label;}
+}
+// Os botões ficam antes do balão de cada linha. Quem o site não deixa iniciar não tem balão, e fica sem os botões.
+function placeStarts(){
+ if(location.pathname!=='/contatos')return;
+ for(const talk of document.querySelectorAll('table tbody td:last-child button[aria-haspopup="menu"]')){
+  const cell=talk.parentElement,row=talk.closest('tr'),idOf=()=>Number(/^\/contatos\/(\d+)$/.exec(row.querySelector('a[href^="/contatos/"]')?.getAttribute('href')||'')?.[1]);
+  if(cell.querySelector('.sphubs-zpro-iniciar')||!idOf())continue;
+  const spot=document.createElement('span'),look=openerStyle.cloneNode(true);spot.className='sphubs-zpro-iniciar';spot.style.cssText='flex:none;margin-right:4px';
+  look.textContent+=':host{display:inline-flex;gap:6px}button{height:28px;padding:0 10px}button:disabled{color:var(--dim);cursor:default}';
+  spot.attachShadow({mode:'closed'}).append(look,...STARTS.map(k=>{const b=btn(k.label,()=>startTicket(idOf(),k,b));b.onpointerenter=warmLists;b.title='Iniciar pelo '+k.line+', fila '+k.queue;return b;}));
+  cell.prepend(spot);if(!lists)warmLists();
+ }
+}
+document.body.append(host);draw();placeStarts();if(on()&&openTicket)load();
 // O Z-PRO troca de tela sem recarregar.
-setInterval(placeOpener,500);
-let path=location.pathname;setInterval(()=>{if(location.pathname!==path){path=location.pathname;draw();}if(!host.isConnected)document.body.append(host);},1000);
+setInterval(()=>{placeOpener();placeStarts();},500);
+let path=location.pathname;setInterval(()=>{if(location.pathname!==path){path=location.pathname;hideAlert();draw();}if(!host.isConnected)document.body.append(host);},1000);
 addEventListener('resize',makeRoom);
 })();

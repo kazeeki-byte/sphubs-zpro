@@ -7,7 +7,7 @@ const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<img class="client-
 const CONTATOS=[linha(10,1,'Carlos','Lima','carlos@exemplo.test','HOTEL BEIRA RIO LTDA','(00) 9 0000-1111'),linha(11,2,'Ana','Reis','ana@exemplo.test','OFICINA ROTA SUL LTDA','(00) 9 0002-222'),
  linha(12,3,'Rui','Melo','rui@exemplo.test','MERCADO MATRIZ','00900003333'),linha(13,4,'Rui','Melo','rui2@exemplo.test','MERCADO FILIAL','(00) 9 0000-3333'),linha(14,5,'Outro','DDD','x@exemplo.test','OUTRA CIDADE','(11) 9 0000-1111')];
 const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:'',cpf:null,businessName:null,tags:[{id:7,tag:'VIP'}],wallets:[{id:3}],extraInfo:[{name:'Origem',value:'Site'}],updatedAt:'1'},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
- tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],quadro:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
+ tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],inicios:[],listas:0,assumidos:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],quadro:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
 // A memória da tela do Z-PRO, como a página a guarda: lista, conversa aberta e a função que troca um atendimento.
 function loja(tickets){
  let st;const pinta=()=>{for(const t of st.tickets)for(const d of document.querySelectorAll('[role=button]'))if(d.innerText.includes('#'+t.id))d.firstElementChild.textContent=t.contact.name;document.querySelector('h1').textContent=st.currentTicket?.contact.name||'';};
@@ -18,10 +18,15 @@ function loja(tickets){
  window.webpackChunk_N_E={push:c=>c[2](need)};
 }
 const text=s=>s.replace(/\s+/g,' ');
-async function cena(browser,s,fn,{store={},width=1400}={}){
- const ctx=await browser.newContext({acceptDownloads:true,viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.on('pageerror',e=>erros.push(e.message));
+// A tela Contatos, com as mesmas peças da de verdade: link com o id do contato e o balão "Iniciar atendimento" na última célula.
+const contatos=s=>`<body style="margin:0;background:#09090b;color:#fafafa;font:14px sans-serif"><script>localStorage.token=JSON.stringify("abc");localStorage.userId='93';window.foi=[];${s.semRota?'':"window.next={router:{push:u=>{foi.push(u);history.pushState({},'',u);}}};"}</script><div style="overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th>Nome</th><th>WhatsApp</th><th>Ações</th></tr></thead><tbody>${[1,2,3].map(i=>`<tr><td><a href="/contatos/${i}">${s.contacts[i].name}</a></td><td>${s.contacts[i].number}</td><td><div style="display:flex;gap:4px">${i===3?'':'<button title="Iniciar atendimento" aria-haspopup="menu" style="width:28px;height:28px">b</button>'}<button title="Editar" style="width:28px;height:28px">e</button></div></td></tr>`).join('')}</tbody></table></div>`;
+const CONEXOES=[{id:100,name:'98151-0000 Rnv',type:'baileys',status:'CONNECTED'},{id:128,name:'98187-0000 C3R1',type:'baileys',status:'CONNECTED'},{id:131,name:'98183-0000 C1-A',type:'baileys',status:'CONNECTED'}];
+const FILAS=[{id:6,queue:'Vendas Curso'},{id:45,queue:'Renovação_Old'},{id:47,queue:'Vendas'}];
+async function cena(browser,s,fn,{store={},width=1400,rota='atendimento'}={}){
+ const ctx=await browser.newContext({acceptDownloads:true,viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.setDefaultTimeout(8000);p.on('pageerror',e=>erros.push(e.message));
  await ctx.route('**/*',async r=>{
   const q=r.request(),u=new URL(q.url()),json=(b,status=200)=>r.fulfill({status,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(b)});
+  if(u.host==='app.sphubs.com.br'&&u.pathname==='/contatos')return r.fulfill({contentType:'text/html; charset=utf-8',body:contatos(s)});
   if(u.host==='app.sphubs.com.br')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<body style="margin:0"><script>localStorage.token=JSON.stringify("abc")</script>'+'<h1></h1>'+(s.semBarra?'<textarea></textarea>':'')+Object.entries(s.tickets).map(([t,c])=>`<div role="button" onclick="window.abriu?.(${t});fetch('https://api1.sphubs.com.br/messages/${t}?pageNumber=1')"><span>${s.contacts[c].name}</span> <span>#${t}</span></div>`).join('')+(s.semLoja?'':`<script>window.semBarra=${!!s.semBarra};(${loja})(${JSON.stringify(Object.entries(s.tickets).map(([t,c])=>({id:+t,contactId:c,name:s.contacts[c].name,unreadMessages:2,contact:{...s.contacts[c]}})))})</script>`)});
   if(u.host==='app.crmsphubs.com.br'&&q.isNavigationRequest())return r.fulfill({contentType:'text/html',body:'<title>Kanban</title><p>CRM</p>'});
   if(u.host!=='api1.sphubs.com.br'){s.outros.push(u.href);return r.abort();}
@@ -29,6 +34,11 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
   const [,rota,id]=u.pathname.split('/');
   if(rota==='messages')return json({messages:[]});
   if(q.headers().authorization!=='Bearer abc')return json({},401);
+  if(rota==='whatsapp'){s.listas++;if(s.lista)await new Promise(r=>setTimeout(r,s.lista));}
+  if(rota==='whatsapp')return json(s.conexoes||CONEXOES);
+  if(rota==='queue')return json(FILAS);
+  if(rota==='tickets'&&q.method()==='POST'){s.inicios.push(q.postDataJSON());if(s.slow)await new Promise(r=>setTimeout(r,s.slow));if(s.caiu)return r.abort();return s.existe?json({error:JSON.stringify(s.existe)},409):s.erro?json({},s.erro):json({id:80001,...q.postDataJSON(),whatsappId:q.postDataJSON().channelId});}
+  if(rota==='tickets'&&q.method()==='PUT'){s.assumidos.push([id,q.postDataJSON()]);return json({},s.recusa?500:200);}
   if(rota==='tickets')return json({id:+id,contactId:s.tickets[id],isGroup:id==='70005'});
   if(rota==='contacts'&&q.method()==='GET'){const c=s.contacts[id];return json(c);}
   if(rota==='contactsUpdateName'){s.posts.push([id,q.postDataJSON()]);if(!s.ignora)s.contacts[id].name=q.postDataJSON().name;return json({ok:true});}
@@ -54,7 +64,7 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
  // O que o Tampermonkey divide entre as abas: valores gravados, com aviso para as outras, e a abertura de aba, que sai na janela de quem pediu.
  await ctx.exposeBinding('__avisa',async({page},k,v)=>{await Promise.all(ctx.pages().filter(x=>x!==page).map(x=>x.evaluate(([k,v])=>{if(window.__store)window.__store[k]=v;window.__ouve?.[k]?.(k,null,v,true);},[k,v]).catch(()=>{})));});
  await ctx.exposeBinding('__aba',({page},url,o)=>{s.abas.push([page===p?'zpro':page.nome,url,o]);});
- await p.goto('https://app.sphubs.com.br/atendimento');
+ await p.goto('https://app.sphubs.com.br/'+rota);
  const inject=(p,store={})=>p.evaluate(({code,store,quebra})=>{window.__ouve={};window.__store=store;const g=(k,d)=>k in window.__store?window.__store[k]:d;
   const gm=o=>window.__crm(o.method,o.url,o.data||'').then(r=>o.onload(r));
   const abrir=Element.prototype.attachShadow;Element.prototype.attachShadow=function(){return abrir.call(this,{mode:'open'});};
@@ -178,6 +188,43 @@ const T=[
   if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'topo-'+w+'.png')});
  }
 },{store:{recolhido:true}});}],
+['botões RNV e Comercial: conexão, fila e atendente certos, sem repetir',async b=>{
+ await cena(b,Object.assign(novo(),{slow:300}),async({p,s})=>{
+  const rnv=p.getByRole('button',{name:'RNV'});await rnv.first().waitFor();await p.waitForTimeout(1200);
+  assert.equal(await rnv.count(),2,'um por contato; quem não tem o balão fica sem');assert.equal(s.inicios.length,0,'não inicia sem clique');
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'iniciar.png')});
+  await rnv.nth(1).dblclick();await p.waitForFunction(()=>foi.length);await p.waitForTimeout(400);
+  assert.deepEqual(s.inicios,[{contactId:2,isActiveDemand:true,userId:93,channel:'baileys',channelId:128,status:'open',queueId:45}]);
+  assert.deepEqual(await p.evaluate(()=>foi),['/atendimento?ticketId=80001']);assert.equal(await p.locator('#sphubs-zpro-aviso').isVisible(),false);
+ },{rota:'contatos'});
+ await cena(b,novo(),async({p,s})=>{await p.getByRole('button',{name:'Comercial'}).first().click();await p.waitForFunction(()=>foi.length);const {channelId,queueId,contactId}=s.inicios[0];assert.deepEqual([contactId,channelId,queueId],[1,131,47]);},{rota:'contatos'});
+}],
+...[
+ ['já é sua: abre a que existe',{id:5,status:'open',userId:93,whatsappId:128},'/atendimento?ticketId=5',0],
+ ['pendente sem dono: assume e abre',{id:5,status:'pending',userId:null,whatsappId:128},'/atendimento?ticketId=5',1],
+ ['aberta com outra pessoa: só avisa',{id:5,status:'open',userId:7,user:{name:'Paula'},whatsappId:128},'Paula',0],
+ ['pendente de outra pessoa: só avisa',{id:5,status:'pending',userId:7,user:{name:'Paula'},whatsappId:128},'Paula',0],
+ ['em outro número: avisa e não mexe',{id:5,status:'pending',userId:null,whatsappId:100},'98151-0000 Rnv',0],
+].map(([nome,existe,fim,assume])=>['conversa que já existe, '+nome,b=>cena(b,Object.assign(novo(),{existe}),async({p,s})=>{
+ await p.getByRole('button',{name:'RNV'}).first().click();
+ if(fim[0]==='/'){await p.waitForFunction(()=>foi.length);assert.deepEqual(await p.evaluate(()=>foi),[fim]);}
+ else{await p.locator('#sphubs-zpro-aviso').getByText(fim).waitFor();assert.deepEqual(await p.evaluate(()=>foi),[]);if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'aviso-'+existe.whatsappId+'.png')});assert.equal(await p.getByRole('button',{name:'RNV'}).first().isEnabled(),true);
+  const abrir=p.locator('#sphubs-zpro-aviso').getByRole('button',{name:'Abrir essa conversa'});assert.equal(await abrir.count(),existe.userId?0:1);if(!existe.userId){await abrir.click();assert.deepEqual(await p.evaluate(()=>foi),['/atendimento?ticketId=5']);}}
+ assert.deepEqual(s.assumidos,assume?[['5',{status:'open',userId:93,queueId:45}]]:[]);
+},{rota:'contatos'})]),
+['não dá para iniciar: diz o motivo e não tenta de novo sozinho',async b=>{
+ const caso=(muda,texto,n,fora)=>cena(b,Object.assign(novo(),muda),async({p,s})=>{await p.getByRole('button',{name:'RNV'}).first().click();await p.locator('#sphubs-zpro-aviso').getByText(texto).waitFor();await p.waitForTimeout(300);assert.equal(s.inicios.length,n);assert.deepEqual(await p.evaluate(()=>foi),[]);},{rota:'contatos'});
+ await caso({conexoes:CONEXOES.map(c=>c.id===128?{...c,status:'DISCONNECTED'}:c)},'C3R1 está desconectado',0);
+ await caso({conexoes:CONEXOES.filter(c=>c.id!==128)},'Não achei o número C3R1',0);
+ await caso({erro:500},'Não iniciei',1);await caso({caiu:true},'Pode ter iniciado',1);
+ await caso({existe:{id:5,status:'pending',userId:null,whatsappId:128},recusa:true},'não consegui assumir',1);
+}],
+['números e filas já lidos antes do clique: o clique não espera',b=>cena(b,Object.assign(novo(),{lista:1200}),async({p,s})=>{
+ const rnv=p.getByRole('button',{name:'RNV'}).first();await rnv.waitFor();await p.waitForTimeout(1600);assert.equal(s.listas,1);
+ const t=Date.now();await rnv.click();await p.waitForFunction(()=>foi.length);assert(Date.now()-t<900,'demorou '+(Date.now()-t));assert.equal(s.listas,1);
+},{rota:'contatos'})],
+['tela sem o roteador do site: abre pelo endereço',b=>cena(b,Object.assign(novo(),{semRota:true}),async({p})=>{await p.getByRole('button',{name:'RNV'}).first().click();await p.waitForURL('**/atendimento?ticketId=80001');},{rota:'contatos'})],
 ['barra do Z-PRO mudou: o botão volta para o canto',b=>cena(b,Object.assign(novo(),{semBarra:true}),async({p,painel,abre})=>{await abre(70001);await painel.getByText('Contato no CRM').click({timeout:6000});await painel.getByText('HOTEL BEIRA RIO LTDA').first().waitFor();},{store:{recolhido:true}})],
 ];
 (async()=>{
