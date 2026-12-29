@@ -7,7 +7,7 @@ const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<img class="client-
 const CONTATOS=[linha(10,1,'Carlos','Lima','carlos@exemplo.test','HOTEL BEIRA RIO LTDA','(00) 9 0000-1111'),linha(11,2,'Ana','Reis','ana@exemplo.test','OFICINA ROTA SUL LTDA','(00) 9 0002-222'),
  linha(12,3,'Rui','Melo','rui@exemplo.test','MERCADO MATRIZ','00900003333'),linha(13,4,'Rui','Melo','rui2@exemplo.test','MERCADO FILIAL','(00) 9 0000-3333'),linha(14,5,'Outro','DDD','x@exemplo.test','OUTRA CIDADE','(11) 9 0000-1111')];
 const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:'',cpf:null,businessName:null,tags:[{id:7,tag:'VIP'}],wallets:[{id:3}],extraInfo:[{name:'Origem',value:'Site'}],updatedAt:'1'},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
- tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
+ tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],quadro:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
 // A memória da tela do Z-PRO, como a página a guarda: lista, conversa aberta e a função que troca um atendimento.
 function loja(tickets){
  let st;const pinta=()=>{for(const t of st.tickets)for(const d of document.querySelectorAll('[role=button]'))if(d.innerText.includes('#'+t.id))d.firstElementChild.textContent=t.contact.name;document.querySelector('h1').textContent=st.currentTicket?.contact.name||'';};
@@ -32,7 +32,7 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
   if(rota==='tickets')return json({id:+id,contactId:s.tickets[id],isGroup:id==='70005'});
   if(rota==='contacts'&&q.method()==='GET'){const c=s.contacts[id];return json(c);}
   if(rota==='contactsUpdateName'){s.posts.push([id,q.postDataJSON()]);if(!s.ignora)s.contacts[id].name=q.postDataJSON().name;return json({ok:true});}
-  if(rota==='contacts'&&q.method()==='PUT'){const b=q.postDataJSON();s.puts.push([id,b]);if(s.recusa)return json({error:'ERR'},500);const c=s.contacts[id];for(const k of Object.keys(b))if(k!==s.perde)c[k]=b[k];c.updatedAt='2';if(s.apagaTags)c.tags=[];return json(c);}
+  if(rota==='contacts'&&q.method()==='PUT'){const b=q.postDataJSON();s.puts.push([id,b]);if(s.recusa)return json({error:'ERR'},500);const c=s.contacts[id];for(const k of Object.keys(b))if(k!==s.perde)c[k]=b[k];c.updatedAt='2';if(s.mudaLid)c.lid='99@lid';if(s.apagaTags)c.tags=[];return json(c);}
   s.outros.push(q.method()+' '+u.href);return json({},404);
  });
  await p.exposeFunction('__crm',async(method,url,data)=>{
@@ -45,6 +45,9 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
   if(url.endsWith('clients/all_contacts'))return {status:200,finalUrl:url,responseText:JSON.stringify({aaData:CONTATOS.filter(r=>r.slice(0,5).some(c=>t(c).includes(busca)))})};
   if(url.endsWith('clients/table'))return {status:200,finalUrl:url,responseText:JSON.stringify({aaData:CONTATOS.filter(r=>t(r[3]).includes(busca)).map(r=>['','1',r[3],'','','']) })};
   if(url.includes('/opportunities?'))return {status:200,finalUrl:url,responseText:url.endsWith('00001111')?(s.semFunis?'':'<select name="pipeline_id"><option value="">Todos os pipelines</option><option value="1">Funil Comercial</option><option value="2">RNV</option></select>')+'<table><tbody><tr><td><a href="/admin/crm_kanban360/opportunities/detail/900">Hotel Beira Rio</a></td><td>RNV</td><td>Proposta</td><td>Aberto</td><td>Caio</td></tr></tbody></table>':'<table><tbody></tbody></table>'};
+  // O Kanban traz os cards de todos, sem o nome do dono, e só acha pelo nome. O nome do dono vem do card.
+  if(url.includes('/kanban/data?')){if(s.semQuadro)return {status:500,finalUrl:url,responseText:''};const u=new URL(url).searchParams;return {status:200,finalUrl:url,responseText:JSON.stringify({data:{board:{stages:[{stage:{id:9,name:'Renovação'},cards:s.quadro.filter(c=>String(c.pipeline_id)===u.get('pipeline_id')&&c.company_display_name.toLowerCase().includes(u.get('search').toLowerCase()))}]}}})};}
+  const boot=/opportunity_center\/bootstrap\/(\d+)$/.exec(url);if(boot)return {status:200,finalUrl:url,responseText:JSON.stringify({data:{opportunity:{id:boot[1],owner_name:'Outra  Pessoa'}}})};
   const cli=/clients\/client\/(\d+)$/.exec(url);if(cli)return s.semFicha?{status:500,finalUrl:url,responseText:''}:{status:200,finalUrl:url,responseText:`<html><body><script>window.executou=1</script><form><input name="company" value="x"><input name="vat" value="${s.cnpj[cli[1]]??''}"></form></body></html>`};
   s.outros.push(method+' '+url);return {status:404,finalUrl:url,responseText:''};
  });
@@ -140,9 +143,20 @@ const T=[
 ['janela do CRM não conseguiu abrir: abre na do Z-PRO',b=>cena(b,Object.assign(novo(),{crmQuebra:true}),async({s,painel,abre,diz,abreCrm,p})=>{
  await abreCrm('crm1');await p.bringToFront();await abre(70001);await diz('RNV, Proposta');await painel.getByRole('link',{name:'Hotel Beira Rio'}).click();await diz('A janela do CRM não respondeu');assert.deepEqual(s.abas.map(a=>a[0]),['zpro']);
 })],
-['CNPJ e cards são pedidos juntos',b=>cena(b,Object.assign(novo(),{slow:200}),async({s,abre,diz})=>{
- await abre(70001);await diz('RNV, Proposta');assert(s.maxJuntos.some(l=>l.includes('clients/client/10')&&l.some(x=>x.includes('/opportunities?'))),JSON.stringify(s.maxJuntos));assert.equal(s.crm.length,4,'nenhum pedido a mais');
+['CNPJ e cards são pedidos juntos',b=>cena(b,Object.assign(novo(),{slow:200}),async({p,s,abre,diz})=>{
+ await abre(70001);await diz('RNV, Proposta');assert(s.maxJuntos.some(l=>l.includes('clients/client/10')&&l.some(x=>x.includes('/opportunities?'))),JSON.stringify(s.maxJuntos));await diz('Hotel Beira Rio');await p.waitForTimeout(900);assert.equal(s.crm.length,6,'os 4 de antes e a busca nos 2 funis');
 })],
+['card de outro responsável aparece com o nome do dono',b=>{const s=novo(),q=(id,emp,cli,p='2')=>({id,title:emp+' PGR',pipeline_id:p,owner_id:'24',status:'open',company_display_name:emp,renewal_block:p==='2'?{client_id:cli}:null});
+ s.quadro=[q('900','HOTEL BEIRA RIO LTDA','10'),q('901','HOTEL BEIRA RIO LTDA','10'),q('902','HOTEL BEIRA RIO LTDA','77'),q('903','HOTEL BEIRA RIO LTDA',null,'1'),q('904','HOTEL BEIRA RIO LTDA ANEXO',null,'1')];
+ return cena(b,s,async({p,painel,abre,diz})=>{
+  await abre(70001);await diz('RNV, Renovação, Aberto, Outra Pessoa');await diz('Funil Comercial, Renovação, Aberto, Outra Pessoa');
+  assert.equal(await painel.locator('a.card').count(),3,'o 900 não repete; outra empresa e outro nome ficam de fora');assert.equal(s.crm.filter(x=>x.includes('bootstrap')).length,1,'o nome do dono é pedido uma vez');
+  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'zpro-equipe.png'),fullPage:true});
+  const [d]=await Promise.all([p.waitForEvent('download'),painel.getByText('Baixar registro do teste').click()]);const t=fs.readFileSync(await d.path(),'utf8');for(const x of ['HOTEL','Hotel','BEIRA','Outra'])assert(!t.includes(x),'vazou '+x);
+ });}],
+['busca nos cards dos outros falhou: avisa e mantém os seus',b=>cena(b,Object.assign(novo(),{semQuadro:true}),async({abre,diz})=>{await abre(70001);await diz('RNV, Proposta');await diz('Não consegui procurar os cards dos outros responsáveis');})],
+['sem empresa: diz que só procurou nos seus',b=>cena(b,novo(),async({abre,diz})=>{await abre(70004);await diz('Nenhum no seu nome com este telefone');})],
+['código interno do WhatsApp mudou junto: não avisa',b=>cena(b,Object.assign(novo(),{mudaLid:true}),async({painel,abre,diz})=>{await abre(70001);await diz('CNPJ: ');await painel.getByText('Atualizar no Z-PRO').click();await diz('Contato atualizado');assert.equal(await painel.getByText('Outros campos').count(),0);})],
 ['CRM sem login: avisa e tenta de novo',b=>cena(b,Object.assign(novo(),{logged:false}),async({s,painel,abre,diz})=>{await abre(70001);await diz('Entre no CRM neste navegador');s.logged=true;await painel.getByText('Tentar de novo').click();await diz('HOTEL BEIRA RIO LTDA');})],
 ['código de segurança venceu: pega outro sozinho',b=>cena(b,novo(),async({s,abre,diz})=>{await abre(70001);await diz('RNV, Proposta');s.token='t2';await abre(70002);await diz('OFICINA ROTA SUL LTDA');})],
 ['troca rápida de conversa: vale a última',b=>cena(b,Object.assign(novo(),{slow:250}),async({p,painel,abre,diz})=>{await abre(70001);await p.waitForTimeout(300);await abre(70002);await diz('OFICINA ROTA SUL LTDA');await p.waitForTimeout(1200);assert(!(await painel.innerText()).includes('HOTEL'));})],
