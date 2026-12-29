@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.3.0
+// @version      0.3.1
 // @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique
 // @match        https://app.sphubs.com.br/*
 // @match        https://app.crmsphubs.com.br/admin/*
@@ -89,7 +89,7 @@ const LOG_MAX=400;let entries=GM_getValue('registro',[]);if(!Array.isArray(entri
 const version=typeof GM_info==='object'&&GM_info?.script?.version||'';
 function log(event,data={}){entries.push({quando:new Date().toISOString(),versao:version,evento:event,...data});entries=entries.slice(-LOG_MAX);GM_setValue('registro',entries);}
 const since=t=>Math.round(performance.now()-t);
-const route=path=>path.replace(/([?&]q=)[^&]*/,'$1#').replace(/\d+/g,'#').replace('kanban#','kanban360');
+const route=path=>path.replace(/([?&](?:q|search)=)[^&]*/,'$1#').replace(/\d+/g,'#').replace('kanban#','kanban360');
 function exportLog(){
  const time={};for(const e of entries)if(e.evento==='pedido'){const k=e.site+' '+e.metodo+' '+e.caminho,t=time[k]??={vezes:0,falhas:0,soma:0,maior:0};t.vezes++;t.soma+=e.ms;t.maior=Math.max(t.maior,e.ms);if(!(e.status>=200&&e.status<300))t.falhas++;}
  for(const t of Object.values(time)){t.media=Math.round(t.soma/t.vezes);delete t.soma;}
@@ -180,16 +180,37 @@ async function clientDoc(client){
  const raw=vat.getAttribute('value')||'',doc={text:formatDoc(raw),invalid:!!bareDoc(raw)&&!formatDoc(raw)};
  log('cnpj',{empresa:client,preenchido:!!bareDoc(raw),caracteres:bareDoc(raw).length,valido:!!doc.text,ms:since(at)});docs.set(client,doc);return doc;
 }
-// Cards com este telefone, abertos ou não. Serve para o lead que ainda não virou cliente.
+// Cards com este telefone, abertos ou não. Serve para o lead que ainda não virou cliente. Esta lista do CRM só traz os cards de quem está logado.
 async function cardsByPhone(number){
- const k=phoneKey(number);if(!k)return [];
+ const k=phoneKey(number);if(!k)return {cards:[],funnels:new Map()};
  const page=html(await crm('crm_kanban360/opportunities?per_page=75&q='+k.n));
  // O filtro da mesma página diz o número de cada funil, que o endereço do Kanban pede.
  const funnels=new Map([...page.querySelectorAll('select[name="pipeline_id"] option')].map(o=>[tidy(o.textContent),o.value]));
- return [...page.querySelectorAll('table tbody tr')].map(tr=>{
+ const cards=[...page.querySelectorAll('table tbody tr')].map(tr=>{
   const a=tr.querySelector('a[href*="opportunities/detail/"]'),t=i=>tidy(tr.children[i]?.textContent);
   return {id:/detail\/(\d+)/.exec(a?.getAttribute('href')||'')?.[1],title:t(0),funnel:t(1),funnelId:funnels.get(t(1))||'',stage:t(2),status:t(3),owner:t(4)};
  }).filter(c=>c.id);
+ return {cards,funnels};
+}
+// Cards abertos da empresa, de todos os responsáveis: só o Kanban traz os dos outros, e ele acha pelo nome da empresa, não pelo telefone.
+async function cardsOfCompany(client,company,funnels,known){
+ const out=[],names=[...funnels].filter(([name,id])=>id&&!/old/i.test(name));if(!names.length)throw Error('O CRM não disse quais são os funis.');
+ for(const [funnel,funnelId] of names){
+  const stages=asJSON(await crm('crm_kanban360/kanban/data?'+new URLSearchParams({pipeline_id:funnelId,limit:100,search:tidy(company)}))).data?.board?.stages;
+  if(!Array.isArray(stages))throw Error('O CRM respondeu num formato diferente do esperado.');
+  for(const s of stages)for(const c of s.cards||[]){
+   const same=c.renewal_block?.client_id?String(c.renewal_block.client_id)===client:plain(c.company_display_name)===plain(company);
+   if(same&&!known.has(String(c.id)))out.push({id:String(c.id),title:tidy(c.title),funnel,funnelId,stage:tidy(s.stage?.name),status:c.status==='open'?'Aberto':'',ownerId:String(c.owner_id||'')});
+  }
+ }
+ for(const c of out)c.owner=c.ownerId?await ownerName(c.ownerId,c.id):'Sem responsável';
+ return out;
+}
+// O Kanban só manda o número do responsável. O nome vem do card, uma vez, e fica guardado.
+async function ownerName(id,card){
+ let name=GM_getValue('responsavel-'+id,'');
+ if(!name)try{name=tidy(asJSON(await crm('crm_kanban360/opportunity_center/bootstrap/'+card)).data?.opportunity?.owner_name);if(name)GM_setValue('responsavel-'+id,name);}catch{}
+ return name||'outro responsável';
 }
 
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -257,12 +278,12 @@ async function load(){
   const found=await contactsByPhone(c.number);if(run!==seq)return;
   const clients=[...new Map(found.map(f=>[f.client,f])).values()],saved=GM_getValue('empresa-'+c.id,null);
   const known=saved&&clients.find(f=>f.client===saved.client)||(clients.length===1?clients[0]:!clients.length&&saved);
-  set({view:'ready',found,clients,cards:null,cardsError:''});
+  set({view:'ready',found,clients,cards:null,cardsError:'',funnels:null,team:null,teamOf:'',teamError:''});
   log('busca',{contato:c.id,contatosNoCrm:found.length,empresas:clients.length,escolhaLembrada:!!saved,nomeZpro:mask(c.name),nomesCrm:found.map(f=>mask(f.name)).slice(0,5),zproTem:{empresa:!!c.businessName,cnpj:!!c.cpf,email:!!c.email},ms:since(at)});
   if(known)choose(known,false);
-  const cards=await cardsByPhone(c.number).catch(e=>e);if(run!==seq)return;
+  const got=await cardsByPhone(c.number).catch(e=>e),cards=got instanceof Error?got:got.cards;if(run!==seq)return;
   log('cards',{contato:c.id,achados:cards instanceof Error?null:cards.length,erro:cards.message,msDesdeAbrir:since(at)});
-  set(cards instanceof Error?{cardsError:cards.message}:{cards});
+  set(cards instanceof Error?{cardsError:cards.message}:{cards,funnels:got.funnels});readTeam();
  }catch(e){log('erro',{onde:'busca',texto:e.message,ms:since(at)});if(run===seq)set({view:'error',error:e.message});}
 }
 function choose(c,remember=true){
@@ -272,12 +293,22 @@ function choose(c,remember=true){
  set({company:c,person:personName(now,c.company,crmName),label:rest&&hasCompany(rest,c.company)?rest:companyName(c.company),result:null,options:null,changing:false,copied:false,doc:null,docError:''});
  const run=seq,mine=()=>run===seq&&S.company===c;
  clientDoc(c.client).then(doc=>{if(mine())set({doc});},e=>{log('erro',{onde:'cnpj',empresa:c.client,texto:e.message});if(mine())set({docError:e.message});});
+ readTeam();
+}
+// Depois dos seus cards, os da empresa que estão com outras pessoas. Uma vez por empresa.
+async function readTeam(){
+ const run=seq,c=S.company,at=performance.now();if(!c||!S.funnels||S.teamOf===c.client)return;
+ const mine=()=>run===seq&&S.company?.client===c.client;set({team:null,teamOf:c.client,teamError:''});
+ try{
+  const team=await cardsOfCompany(c.client,c.company,S.funnels,new Set(S.cards.map(x=>x.id)));
+  log('cardsDaEmpresa',{empresa:c.client,achados:team.length,ms:since(at)});if(mine())set({team});
+ }catch(e){log('erro',{onde:'cardsDaEmpresa',texto:e.message,ms:since(at)});if(mine())set({teamError:e.message});}
 }
 const FIELDS={name:'Nome',businessName:'Empresa',cpf:'CNPJ'};
 // O que o contato deve ter. Sem CNPJ válido no CRM, o do Z-PRO fica como está.
 const wanted=()=>({name:joinName(S.person,S.label),businessName:tidy(S.company.company),...(S.doc?.text?{cpf:S.doc.text}:{})});
 // Campos que o próprio Z-PRO atualiza sozinho e não dizem nada sobre a gravação.
-const OWN=/^(updatedAt|profilePicUrl|pushname|isWAContact|aiSummary.*)$/;
+const OWN=/^(updatedAt|profilePicUrl|pushname|isWAContact|lid|aiSummary.*)$/;
 const flat=v=>Array.isArray(v)?JSON.stringify(v.map(x=>JSON.stringify(x)).sort()):JSON.stringify(v??'');
 // Grava só o que muda e só diz que gravou depois de reler. Se alguém mudou o contato nesse meio tempo, não grava.
 async function save(target,undoing){
@@ -349,12 +380,22 @@ function readyView(){
   btn('Trocar a empresa',()=>{GM_setValue('empresa-'+c.id,null);set({company:null,result:null,changing:true});}));
  return [...out,...cardsView()];
 }
-function cardsView(){
- if(S.cardsError)return [el('h2',{},'Cards com este telefone'),el('p',{},S.cardsError)];
- if(!S.cards)return [el('small',{},'Procurando os cards…')];
- return [el('h2',{},'Cards com este telefone'),...(S.cards.length?S.cards.slice(0,5).map(x=>el('div',{className:'box'},
+function cardView(x){
+ return el('div',{className:'box'},
   el('a',{className:'card',href:cardUrl(x.id,x.funnelId),target:'_blank',rel:'noopener noreferrer',title:'Abrir o card no CRM',onclick:e=>{if(e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();openCard(x);}},x.title||'Card '+x.id),
-  [x.funnel,x.stage,x.status,x.owner].filter(Boolean).join(', '),S.opened?.card===x.id&&el('small',{role:'status',style:'display:block;margin-top:4px'},S.opened.text))):[el('p',{},'Nenhum.')])];
+  [x.funnel,x.stage,x.status,x.owner].filter(Boolean).join(', '),S.opened?.card===x.id&&el('small',{role:'status',style:'display:block;margin-top:4px'},S.opened.text));
+}
+function cardsView(){
+ const head=el('h2',{},'Cards deste cliente');
+ if(S.cardsError)return [head,el('p',{},S.cardsError)];
+ if(!S.cards)return [el('small',{},'Procurando os cards…')];
+ const team=S.company&&S.teamOf===S.company.client?S.team:null,open=x=>x.status==='Aberto'?0:1,all=[...S.cards,...team||[]].sort((a,b)=>open(a)-open(b)),out=[head,...all.slice(0,5).map(cardView)];
+ if(all.length>5)out.push(el('small',{},'Mostrando 5 de '+all.length+'.'));
+ if(!S.company)out.push(all.length?null:el('p',{},'Nenhum no seu nome com este telefone.'),el('small',{},'Os cards dos outros responsáveis aparecem depois de escolher a empresa.'));
+ else if(S.teamError)out.push(el('p',{role:'alert'},'Não consegui procurar os cards dos outros responsáveis. '+S.teamError));
+ else if(!team)out.push(el('small',{role:'status'},'Procurando os cards dos outros responsáveis…'));
+ else if(!all.length)out.push(el('p',{},'Não achei card aberto desta empresa, nem com outros responsáveis.'));
+ return out;
 }
 // Abre espaço ao lado, em vez de cobrir a conversa e o botão de enviar.
 function makeRoom(){document.body.style.marginRight=on()&&innerWidth>=1100?'360px':'';}
