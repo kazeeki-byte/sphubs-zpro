@@ -451,15 +451,16 @@ const hideAlert=()=>{alertHost.style.display='none';};
 function showAlert(text,ticket){alertBox.replaceChildren(text,el('div',{},ticket&&btn('Abrir essa conversa',()=>goTicket(ticket),'go'),btn('Fechar',hideAlert)));alertHost.style.display='';}
 // Troca de tela pelo roteador da própria página, sem recarregar. Se ele não estiver lá, vai pelo endereço.
 function goTicket(id){hideAlert();const to='/atendimento?ticketId='+digits(id);try{unsafeWindow.next.router.push(to);}catch{location.href=to;}}
-let lists=null;
-async function readLists(){
- if(!lists||Date.now()-lists.at>60000){
-  const [w,q]=await Promise.all([zpro('/whatsapp'),zpro('/queue')]);
-  if(!Array.isArray(w)||!Array.isArray(q))throw Error('O Z-PRO respondeu num formato diferente do esperado.');
-  lists={at:Date.now(),lines:w.filter(x=>!x.isDeleted),queues:q};
- }
- return lists;
-}
+// Os números e as filas levam uns 2 s para vir. São lidos quando a tela abre e de novo quando o mouse chega ao botão, para o clique não esperar.
+let lists=null,reading=null;
+const age=()=>lists?Date.now()-lists.at:Infinity;
+const freshLists=()=>reading??=(async()=>{
+ const [w,q]=await Promise.all([zpro('/whatsapp'),zpro('/queue')]);
+ if(!Array.isArray(w)||!Array.isArray(q))throw Error('O Z-PRO respondeu num formato diferente do esperado.');
+ return lists={at:Date.now(),lines:w.filter(x=>!x.isDeleted),queues:q};
+})().finally(()=>{reading=null;});
+const warmLists=()=>{if(age()>60000)freshLists().catch(()=>{});};
+const readLists=async()=>age()<300000?lists:freshLists();
 // O 409 diz que já existe conversa. O atendimento vem no corpo, às vezes como texto.
 function existingTicket(e){
  if(e.status!==409)return null;let t=e.data?.ticket||e.data?.message||e.data?.error;
@@ -507,8 +508,8 @@ function placeStarts(){
   if(cell.querySelector('.sphubs-zpro-iniciar')||!idOf())continue;
   const spot=document.createElement('span'),look=openerStyle.cloneNode(true);spot.className='sphubs-zpro-iniciar';spot.style.cssText='flex:none;margin-right:4px';
   look.textContent+=':host{display:inline-flex;gap:6px}button{height:28px;padding:0 10px}button:disabled{color:var(--dim);cursor:default}';
-  spot.attachShadow({mode:'closed'}).append(look,...STARTS.map(k=>{const b=btn(k.label,()=>startTicket(idOf(),k,b));b.title='Iniciar pelo '+k.line+', fila '+k.queue;return b;}));
-  cell.prepend(spot);
+  spot.attachShadow({mode:'closed'}).append(look,...STARTS.map(k=>{const b=btn(k.label,()=>startTicket(idOf(),k,b));b.onpointerenter=warmLists;b.title='Iniciar pelo '+k.line+', fila '+k.queue;return b;}));
+  cell.prepend(spot);if(!lists)warmLists();
  }
 }
 document.body.append(host);draw();placeStarts();if(on()&&openTicket)load();

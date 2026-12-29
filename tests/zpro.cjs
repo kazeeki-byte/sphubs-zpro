@@ -7,7 +7,7 @@ const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<img class="client-
 const CONTATOS=[linha(10,1,'Carlos','Lima','carlos@exemplo.test','HOTEL BEIRA RIO LTDA','(00) 9 0000-1111'),linha(11,2,'Ana','Reis','ana@exemplo.test','OFICINA ROTA SUL LTDA','(00) 9 0002-222'),
  linha(12,3,'Rui','Melo','rui@exemplo.test','MERCADO MATRIZ','00900003333'),linha(13,4,'Rui','Melo','rui2@exemplo.test','MERCADO FILIAL','(00) 9 0000-3333'),linha(14,5,'Outro','DDD','x@exemplo.test','OUTRA CIDADE','(11) 9 0000-1111')];
 const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:'',cpf:null,businessName:null,tags:[{id:7,tag:'VIP'}],wallets:[{id:3}],extraInfo:[{name:'Origem',value:'Site'}],updatedAt:'1'},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
- tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],inicios:[],assumidos:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],quadro:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
+ tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],inicios:[],listas:0,assumidos:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],quadro:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
 // A memória da tela do Z-PRO, como a página a guarda: lista, conversa aberta e a função que troca um atendimento.
 function loja(tickets){
  let st;const pinta=()=>{for(const t of st.tickets)for(const d of document.querySelectorAll('[role=button]'))if(d.innerText.includes('#'+t.id))d.firstElementChild.textContent=t.contact.name;document.querySelector('h1').textContent=st.currentTicket?.contact.name||'';};
@@ -34,6 +34,7 @@ async function cena(browser,s,fn,{store={},width=1400,rota='atendimento'}={}){
   const [,rota,id]=u.pathname.split('/');
   if(rota==='messages')return json({messages:[]});
   if(q.headers().authorization!=='Bearer abc')return json({},401);
+  if(rota==='whatsapp'){s.listas++;if(s.lista)await new Promise(r=>setTimeout(r,s.lista));}
   if(rota==='whatsapp')return json(s.conexoes||CONEXOES);
   if(rota==='queue')return json(FILAS);
   if(rota==='tickets'&&q.method()==='POST'){s.inicios.push(q.postDataJSON());if(s.slow)await new Promise(r=>setTimeout(r,s.slow));if(s.caiu)return r.abort();return s.existe?json({error:JSON.stringify(s.existe)},409):s.erro?json({},s.erro):json({id:80001,...q.postDataJSON(),whatsappId:q.postDataJSON().channelId});}
@@ -219,6 +220,10 @@ const T=[
  await caso({erro:500},'Não iniciei',1);await caso({caiu:true},'Pode ter iniciado',1);
  await caso({existe:{id:5,status:'pending',userId:null,whatsappId:128},recusa:true},'não consegui assumir',1);
 }],
+['números e filas já lidos antes do clique: o clique não espera',b=>cena(b,Object.assign(novo(),{lista:1200}),async({p,s})=>{
+ const rnv=p.getByRole('button',{name:'RNV'}).first();await rnv.waitFor();await p.waitForTimeout(1600);assert.equal(s.listas,1);
+ const t=Date.now();await rnv.click();await p.waitForFunction(()=>foi.length);assert(Date.now()-t<900,'demorou '+(Date.now()-t));assert.equal(s.listas,1);
+},{rota:'contatos'})],
 ['tela sem o roteador do site: abre pelo endereço',b=>cena(b,Object.assign(novo(),{semRota:true}),async({p})=>{await p.getByRole('button',{name:'RNV'}).first().click();await p.waitForURL('**/atendimento?ticketId=80001');},{rota:'contatos'})],
 ['barra do Z-PRO mudou: o botão volta para o canto',b=>cena(b,Object.assign(novo(),{semBarra:true}),async({p,painel,abre})=>{await abre(70001);await painel.getByText('Contato no CRM').click({timeout:6000});await painel.getByText('HOTEL BEIRA RIO LTDA').first().waitFor();},{store:{recolhido:true}})],
 ];
