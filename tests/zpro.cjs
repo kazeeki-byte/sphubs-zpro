@@ -7,7 +7,7 @@ const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<img class="client-
 const CONTATOS=[linha(10,1,'Carlos','Lima','carlos@exemplo.test','HOTEL BEIRA RIO LTDA','(00) 9 0000-1111'),linha(11,2,'Ana','Reis','ana@exemplo.test','OFICINA ROTA SUL LTDA','(00) 9 0002-222'),
  linha(12,3,'Rui','Melo','rui@exemplo.test','MERCADO MATRIZ','00900003333'),linha(13,4,'Rui','Melo','rui2@exemplo.test','MERCADO FILIAL','(00) 9 0000-3333'),linha(14,5,'Outro','DDD','x@exemplo.test','OUTRA CIDADE','(11) 9 0000-1111')];
 const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:'',cpf:null,businessName:null,tags:[{id:7,tag:'VIP'}],wallets:[{id:3}],extraInfo:[{name:'Origem',value:'Site'}],updatedAt:'1'},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
- tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
+ tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
 // A memória da tela do Z-PRO, como a página a guarda: lista, conversa aberta e a função que troca um atendimento.
 function loja(tickets){
  let st;const pinta=()=>{for(const t of st.tickets)for(const d of document.querySelectorAll('[role=button]'))if(d.innerText.includes('#'+t.id))d.firstElementChild.textContent=t.contact.name;document.querySelector('h1').textContent=st.currentTicket?.contact.name||'';};
@@ -20,9 +20,10 @@ function loja(tickets){
 const text=s=>s.replace(/\s+/g,' ');
 async function cena(browser,s,fn,{store={},width=1400}={}){
  const ctx=await browser.newContext({acceptDownloads:true,viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.on('pageerror',e=>erros.push(e.message));
- await p.route('**/*',async r=>{
+ await ctx.route('**/*',async r=>{
   const q=r.request(),u=new URL(q.url()),json=(b,status=200)=>r.fulfill({status,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(b)});
   if(u.host==='app.sphubs.com.br')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<body style="margin:0"><script>localStorage.token=JSON.stringify("abc")</script>'+'<h1></h1>'+(s.semBarra?'<textarea></textarea>':'')+Object.entries(s.tickets).map(([t,c])=>`<div role="button" onclick="window.abriu?.(${t});fetch('https://api1.sphubs.com.br/messages/${t}?pageNumber=1')"><span>${s.contacts[c].name}</span> <span>#${t}</span></div>`).join('')+(s.semLoja?'':`<script>window.semBarra=${!!s.semBarra};(${loja})(${JSON.stringify(Object.entries(s.tickets).map(([t,c])=>({id:+t,contactId:c,name:s.contacts[c].name,unreadMessages:2,contact:{...s.contacts[c]}})))})</script>`)});
+  if(u.host==='app.crmsphubs.com.br'&&q.isNavigationRequest())return r.fulfill({contentType:'text/html',body:'<title>Kanban</title><p>CRM</p>'});
   if(u.host!=='api1.sphubs.com.br'){s.outros.push(u.href);return r.abort();}
   if(q.method()==='OPTIONS')return json({});
   const [,rota,id]=u.pathname.split('/');
@@ -35,7 +36,7 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
   s.outros.push(q.method()+' '+u.href);return json({},404);
  });
  await p.exposeFunction('__crm',async(method,url,data)=>{
-  s.crm.push(method+' '+url.replace('https://app.crmsphubs.com.br/admin/',''));if(s.slow)await new Promise(r=>setTimeout(r,s.slow));
+  const nome=url.replace('https://app.crmsphubs.com.br/admin/','');s.crm.push(method+' '+nome);s.voando??=new Set();s.voando.add(nome);s.maxJuntos.push([...s.voando]);if(s.slow)await new Promise(r=>setTimeout(r,s.slow));s.voando.delete(nome);
   if(!s.logged)return {status:200,finalUrl:'https://app.crmsphubs.com.br/admin/authentication',responseText:'<html>login</html>'};
   if(url.endsWith('cards-status'))return {status:200,finalUrl:url,responseText:JSON.stringify({csrf:{token_name:'csrf_token_name',hash:s.token}})};
   const f=new URLSearchParams(data||'');
@@ -43,18 +44,23 @@ async function cena(browser,s,fn,{store={},width=1400}={}){
   const t=x=>String(x).replace(/<[^>]*>/g,'').toLowerCase(),busca=(f.get('search[value]')||'').toLowerCase();
   if(url.endsWith('clients/all_contacts'))return {status:200,finalUrl:url,responseText:JSON.stringify({aaData:CONTATOS.filter(r=>r.slice(0,5).some(c=>t(c).includes(busca)))})};
   if(url.endsWith('clients/table'))return {status:200,finalUrl:url,responseText:JSON.stringify({aaData:CONTATOS.filter(r=>t(r[3]).includes(busca)).map(r=>['','1',r[3],'','','']) })};
-  if(url.includes('/opportunities?'))return {status:200,finalUrl:url,responseText:url.endsWith('00001111')?'<table><tbody><tr><td><a href="/admin/crm_kanban360/opportunities/detail/900">Hotel Beira Rio</a></td><td>RNV</td><td>Proposta</td><td>Aberto</td><td>Caio</td></tr></tbody></table>':'<table><tbody></tbody></table>'};
+  if(url.includes('/opportunities?'))return {status:200,finalUrl:url,responseText:url.endsWith('00001111')?(s.semFunis?'':'<select name="pipeline_id"><option value="">Todos os pipelines</option><option value="1">Funil Comercial</option><option value="2">RNV</option></select>')+'<table><tbody><tr><td><a href="/admin/crm_kanban360/opportunities/detail/900">Hotel Beira Rio</a></td><td>RNV</td><td>Proposta</td><td>Aberto</td><td>Caio</td></tr></tbody></table>':'<table><tbody></tbody></table>'};
   const cli=/clients\/client\/(\d+)$/.exec(url);if(cli)return s.semFicha?{status:500,finalUrl:url,responseText:''}:{status:200,finalUrl:url,responseText:`<html><body><script>window.executou=1</script><form><input name="company" value="x"><input name="vat" value="${s.cnpj[cli[1]]??''}"></form></body></html>`};
   s.outros.push(method+' '+url);return {status:404,finalUrl:url,responseText:''};
  });
+ // O que o Tampermonkey divide entre as abas: valores gravados, com aviso para as outras, e a abertura de aba, que sai na janela de quem pediu.
+ await ctx.exposeBinding('__avisa',async({page},k,v)=>{await Promise.all(ctx.pages().filter(x=>x!==page).map(x=>x.evaluate(([k,v])=>{if(window.__store)window.__store[k]=v;window.__ouve?.[k]?.(k,null,v,true);},[k,v]).catch(()=>{})));});
+ await ctx.exposeBinding('__aba',({page},url,o)=>{s.abas.push([page===p?'zpro':page.nome,url,o]);});
  await p.goto('https://app.sphubs.com.br/atendimento');
- const inject=()=>p.evaluate(({code,store})=>{window.__store=store;const g=(k,d)=>k in window.__store?window.__store[k]:d;
+ const inject=(p,store={})=>p.evaluate(({code,store,quebra})=>{window.__ouve={};window.__store=store;const g=(k,d)=>k in window.__store?window.__store[k]:d;
   const gm=o=>window.__crm(o.method,o.url,o.data||'').then(r=>o.onload(r));
   const abrir=Element.prototype.attachShadow;Element.prototype.attachShadow=function(){return abrir.call(this,{mode:'open'});};
-  new Function('GM_getValue','GM_setValue','GM_xmlhttpRequest','unsafeWindow',code)(g,(k,v)=>{window.__store[k]=v;},gm,window);},{code,store});
- await inject();
+  const poe=(k,v)=>{window.__store[k]=v;window.__avisa(k,v);};
+  new Function('GM_getValue','GM_setValue','GM_xmlhttpRequest','unsafeWindow','GM_addValueChangeListener','GM_openInTab',code)(g,poe,gm,window,(k,f)=>{window.__ouve[k]=f;},(u,o)=>{if(quebra&&location.host==='app.crmsphubs.com.br')throw Error('não abriu');window.__aba(u,o);});},{code,store,quebra:!!s.crmQuebra});
+ await inject(p,store);
+ const abreCrm=async nome=>{const c=await ctx.newPage();c.nome=nome;c.on('pageerror',e=>s.crmQuebra||erros.push(e.message));await c.goto('https://app.crmsphubs.com.br/admin/crm_kanban360/kanban');await inject(c);return c;};
  const painel=p.locator('#sphubs-zpro-contatos section'),abre=t=>p.getByText('#'+t).click(),diz=async t=>{try{await painel.getByText(t).first().waitFor({timeout:6000});}catch{throw Error('Não apareceu "'+t+'". Painel: '+text(await painel.innerText()));}};
- await fn({p,s,painel,abre,diz});
+ await fn({p,s,painel,abre,diz,abreCrm});
  assert.deepEqual(erros,[]);assert.deepEqual(s.outros,[],'pedido inesperado');await ctx.close();
 }
 const T=[
@@ -119,6 +125,23 @@ const T=[
  assert.deepEqual(g.gravados,['name','businessName','cpf']);assert.deepEqual(g.outrosCamposQueMudaram,[]);assert(g.ms>=0&&j.tempos['zpro PUT /contacts/#'].vezes===1&&j.tempos['crm GET clients/client/#'].vezes===1);assert(j.registro.some(e=>e.evento==='cnpj'&&e.valido));
  for(const x of ['Carlos','HOTEL','00001111','0000-1111','exemplo.test','222.333','11222333','abc'])assert(!t.includes(x),'vazou '+x);
  if(process.env.PRINTS)fs.writeFileSync(path.join(process.env.PRINTS,'registro.json'),t);
+})],
+['card abre uma vez só, na janela do CRM usada por último',b=>cena(b,novo(),async({p,s,painel,abre,diz,abreCrm})=>{
+ const c1=await abreCrm('crm1');await abreCrm('crm2');await p.waitForTimeout(50);await c1.evaluate(()=>dispatchEvent(new Event('focus')));
+ await p.bringToFront();await abre(70001);await diz('RNV, Proposta');await painel.getByRole('link',{name:'Hotel Beira Rio'}).dblclick();await diz('Abri na janela do CRM');await p.waitForTimeout(400);
+ assert.deepEqual(s.abas.map(a=>a.slice(0,2)),[['crm1','https://app.crmsphubs.com.br/admin/crm_kanban360/kanban?pipeline_id=2&opportunity_id=900']]);assert.equal(s.abas[0][2].active,true);
+ assert.equal(await c1.locator('#sphubs-zpro-contatos').count(),0,'no CRM não tem painel');assert.equal(p.url(),'https://app.sphubs.com.br/atendimento');
+ if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'zpro-card.png')});
+})],
+['CRM fechado: o card abre na janela do Z-PRO',b=>cena(b,Object.assign(novo(),{semFunis:true}),async({s,painel,abre,diz})=>{
+ await abre(70001);await diz('RNV, Proposta');await painel.getByRole('link',{name:'Hotel Beira Rio'}).click();await diz('O CRM não estava aberto');
+ assert.deepEqual(s.abas.map(a=>a.slice(0,2)),[['zpro','https://app.crmsphubs.com.br/admin/crm_kanban360/opportunities/detail/900']],'sem o número do funil, vai para a página do card');
+})],
+['janela do CRM não conseguiu abrir: abre na do Z-PRO',b=>cena(b,Object.assign(novo(),{crmQuebra:true}),async({s,painel,abre,diz,abreCrm,p})=>{
+ await abreCrm('crm1');await p.bringToFront();await abre(70001);await diz('RNV, Proposta');await painel.getByRole('link',{name:'Hotel Beira Rio'}).click();await diz('A janela do CRM não respondeu');assert.deepEqual(s.abas.map(a=>a[0]),['zpro']);
+})],
+['CNPJ e cards são pedidos juntos',b=>cena(b,Object.assign(novo(),{slow:200}),async({s,abre,diz})=>{
+ await abre(70001);await diz('RNV, Proposta');assert(s.maxJuntos.some(l=>l.includes('clients/client/10')&&l.some(x=>x.includes('/opportunities?'))),JSON.stringify(s.maxJuntos));assert.equal(s.crm.length,4,'nenhum pedido a mais');
 })],
 ['CRM sem login: avisa e tenta de novo',b=>cena(b,Object.assign(novo(),{logged:false}),async({s,painel,abre,diz})=>{await abre(70001);await diz('Entre no CRM neste navegador');s.logged=true;await painel.getByText('Tentar de novo').click();await diz('HOTEL BEIRA RIO LTDA');})],
 ['código de segurança venceu: pega outro sozinho',b=>cena(b,novo(),async({s,abre,diz})=>{await abre(70001);await diz('RNV, Proposta');s.token='t2';await abre(70002);await diz('OFICINA ROTA SUL LTDA');})],

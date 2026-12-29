@@ -1,13 +1,16 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.2.0
+// @version      0.3.0
 // @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique
 // @match        https://app.sphubs.com.br/*
+// @match        https://app.crmsphubs.com.br/admin/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_addValueChangeListener
+// @grant        GM_openInTab
 // @grant        unsafeWindow
 // @connect      app.crmsphubs.com.br
 // @noframes
@@ -15,11 +18,28 @@
 // @downloadURL  https://raw.githubusercontent.com/kazeeki-byte/sphubs-zpro/main/sphubs-zpro.user.js
 // ==/UserScript==
 // Separado do Gerenciador de propósito: roda no Z-PRO, e se der problema é só desligar este.
-// Única gravação: nome, Empresa e CPF/CNPJ do contato no Z-PRO, depois do clique. No CRM ele só lê, direto do Tampermonkey, sem abrir nenhuma página do CRM.
+// Única gravação: nome, Empresa e CPF/CNPJ do contato no Z-PRO, depois do clique. No CRM ele só lê, direto do Tampermonkey.
+// Nas páginas do CRM ele só espera o pedido de abrir um card: não lê nem muda a página.
 // Nunca envia mensagem, não abre conversa e não marca nada como lido. Só olha a conversa que a pessoa já abriu.
 (()=>{
 'use strict';
 const API='https://api1.sphubs.com.br',CRM='https://app.crmsphubs.com.br/admin/';
+// ---- Abrir o card na janela onde está o CRM. O Chrome só abre aba na janela de quem pede, então quem abre é uma página do CRM.
+// O Z-PRO pergunta quem está aí, cada página do CRM responde quando foi usada, e a mais recente abre.
+const digits=v=>String(v??'').replace(/\D/g,'');
+const cardUrl=(card,funnel)=>CRM+(digits(funnel)?'crm_kanban360/kanban?pipeline_id='+digits(funnel)+'&opportunity_id='+digits(card):'crm_kanban360/opportunities/detail/'+digits(card));
+const NEW_TAB={active:true,insert:true,setParent:true},newId=()=>Date.now()+'-'+Math.random();
+if(location.origin===new URL(CRM).origin){
+ const me=newId();let used=document.hasFocus()?Date.now():0;
+ for(const e of ['focus','pointerdown'])addEventListener(e,()=>{used=Date.now();},true);
+ GM_addValueChangeListener('card-procura',(k,old,ask,remote)=>{if(remote&&ask)GM_setValue('card-janela',{id:ask.id,window:me,used});});
+ GM_addValueChangeListener('card-abre',(k,old,ask,remote)=>{
+  if(!remote||ask?.window!==me)return;
+  try{GM_openInTab(cardUrl(ask.card,ask.funnel),NEW_TAB);}catch{return;}
+  GM_setValue('card-aberto',{id:ask.id});
+ });
+ return;
+}
 // <pure>
 // Telefone brasileiro: DDD e os 8 últimos dígitos. O nono dígito e o 55 variam de um cadastro para outro.
 function phoneKey(raw){
@@ -101,10 +121,8 @@ function showName(contactId,name){
   const now=store.getState();return tickets.size>0&&[...now.tickets,now.currentTicket].filter(mine).every(t=>t.contact.name===name);
  }catch{return false;}
 }
-// ---- CRM: um pedido por vez, porque ele atende em fila.
-let line=Promise.resolve();
-const crm=(path,form)=>{const run=line.then(()=>crmSend(path,form));line=run.catch(()=>{});return run;};
-function crmSend(path,form){
+// ---- CRM
+function crm(path,form){
  const at=performance.now(),done=status=>log('pedido',{site:'crm',metodo:form?'POST':'GET',caminho:route(path),status,ms:since(at)});
  return new Promise((ok,no)=>GM_xmlhttpRequest({
   method:form?'POST':'GET',url:CRM+path,data:form&&String(form),timeout:25000,
@@ -121,13 +139,16 @@ function crmSend(path,form){
 const asJSON=t=>{try{return JSON.parse(t);}catch{throw Error('Entre no CRM neste navegador e tente de novo.');}};
 const html=t=>new DOMParser().parseFromString(t,'text/html').body;
 // As listas do CRM pedem o código de segurança da sessão. Esta é a consulta mais leve que o devolve.
-let csrf=null;
+let csrf=null,asking=null;
+const getCsrf=()=>csrf?Promise.resolve(csrf):asking??=(async()=>{
+ const c=asJSON(await crm('crm_kanban360/kanban/cards-status')).csrf;if(!c?.hash)throw Error('Entre no CRM neste navegador e tente de novo.');return csrf=c;
+})().finally(()=>{asking=null;});
 async function crmTable(path,search,columns){
  const send=async()=>{
-  if(!csrf){const c=asJSON(await crm('crm_kanban360/kanban/cards-status')).csrf;if(!c?.hash)throw Error('Entre no CRM neste navegador e tente de novo.');csrf=c;}
+  const {token_name,name,hash}=await getCsrf();
   const f=new URLSearchParams({draw:1,start:0,length:200,'search[value]':search,'search[regex]':'false','order[0][column]':0,'order[0][dir]':'asc'});
   for(let i=0;i<columns;i++){f.set(`columns[${i}][data]`,i);f.set(`columns[${i}][searchable]`,'true');f.set(`columns[${i}][orderable]`,'true');f.set(`columns[${i}][search][value]`,'');}
-  f.set(csrf.token_name||csrf.name,csrf.hash);
+  f.set(token_name||name,hash);
   return asJSON(await crm(path,f)).aaData;
  };
  let rows;
@@ -162,10 +183,28 @@ async function clientDoc(client){
 // Cards com este telefone, abertos ou não. Serve para o lead que ainda não virou cliente.
 async function cardsByPhone(number){
  const k=phoneKey(number);if(!k)return [];
- return [...html(await crm('crm_kanban360/opportunities?per_page=75&q='+k.n)).querySelectorAll('table tbody tr')].map(tr=>{
+ const page=html(await crm('crm_kanban360/opportunities?per_page=75&q='+k.n));
+ // O filtro da mesma página diz o número de cada funil, que o endereço do Kanban pede.
+ const funnels=new Map([...page.querySelectorAll('select[name="pipeline_id"] option')].map(o=>[tidy(o.textContent),o.value]));
+ return [...page.querySelectorAll('table tbody tr')].map(tr=>{
   const a=tr.querySelector('a[href*="opportunities/detail/"]'),t=i=>tidy(tr.children[i]?.textContent);
-  return {id:/detail\/(\d+)/.exec(a?.getAttribute('href')||'')?.[1],title:t(0),funnel:t(1),stage:t(2),status:t(3),owner:t(4)};
+  return {id:/detail\/(\d+)/.exec(a?.getAttribute('href')||'')?.[1],title:t(0),funnel:t(1),funnelId:funnels.get(t(1))||'',stage:t(2),status:t(3),owner:t(4)};
  }).filter(c=>c.id);
+}
+
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+let answers=[],openedId='';
+GM_addValueChangeListener('card-janela',(k,old,v,remote)=>{if(remote&&v)answers.push(v);});
+GM_addValueChangeListener('card-aberto',(k,old,v,remote)=>{if(remote&&v)openedId=v.id;});
+async function openCard(card){
+ if(S.opened?.busy)return;// Clique duplo não abre duas abas.
+ const run=seq,id=newId(),at=performance.now(),say=(text,busy=false)=>{if(run===seq)set({opened:{card:card.id,text,busy}});};
+ answers=[];say('Abrindo…',true);GM_setValue('card-procura',{id});await pause(400);
+ const windows=answers.filter(a=>a.id===id).sort((a,b)=>b.used-a.used);
+ if(windows[0]){GM_setValue('card-abre',{id,window:windows[0].window,card:card.id,funnel:card.funnelId});for(let i=0;i<20&&openedId!==id;i++)await pause(100);}
+ const there=openedId===id;if(!there)GM_openInTab(cardUrl(card.id,card.funnelId),NEW_TAB);
+ log('abrirCard',{card:card.id,paginasDoCrm:windows.length,naJanelaDoCrm:there,ms:since(at)});
+ say(there?'Abri na janela do CRM.':windows.length?'A janela do CRM não respondeu. Abri nesta janela.':'O CRM não estava aberto. Abri nesta janela.');
 }
 
 // ---- Qual conversa está aberta: o clique na lista, o endereço da página ou as mensagens que a própria página acabou de pedir.
@@ -192,6 +231,7 @@ button.pick{display:block;text-align:left;padding:10px 14px;background:none;bord
 .box{border-radius:14px;padding:14px 16px;background:var(--soft)}.box.ok{background:hsl(var(--good)/.16);box-shadow:inset 3px 0 hsl(var(--good))}.box.warn{background:hsl(var(--warn)/.14);box-shadow:inset 3px 0 hsl(var(--warn))}.box strong{display:block;font-size:18px;line-height:1.3}
 table{color:inherit;width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:8px 8px 8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-weight:400;color:var(--dim)}td{font-weight:600}th:first-child{width:78px}
 label{display:block;font-weight:600}input{font:inherit;width:100%;min-height:46px;margin-top:4px;padding:0 12px;border:1px solid var(--dim);border-radius:12px;background:none;color:var(--fg)}
+a.card{display:block;color:var(--fg);font-weight:700;text-underline-offset:3px;padding:4px 0}
 small{font-size:14px;color:var(--dim)}h2{font-size:16px;margin:6px 0 0}p{margin:0}`;
 const box=document.createElement('section');box.className='p';box.setAttribute('aria-label','Contato no CRM');root.append(style,box);
 function el(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props))if(k in e&&typeof v!=='string'||k==='className'||k==='textContent'||k==='value')e[k]=v;else e.setAttribute(k,v);e.append(...kids.flat().filter(x=>x!=null&&x!==false));return e;}
@@ -210,6 +250,7 @@ async function load(){
   const t=await zpro('/tickets/'+ticket);if(run!==seq)return;
   if(t?.isGroup)return set({view:'group'});
   if(!t?.contactId)throw Error('O Z-PRO não informou o contato desta conversa.');
+  getCsrf().catch(()=>{});// Adianta o código do CRM enquanto o Z-PRO responde. Se falhar, a busca abaixo pede de novo e avisa.
   const c=await zpro('/contacts/'+t.contactId);if(run!==seq)return;
   if(!c?.id||!phoneKey(c.number))return set({view:'nophone',contact:c});
   S={view:'loading',contact:c};draw();
@@ -311,7 +352,9 @@ function readyView(){
 function cardsView(){
  if(S.cardsError)return [el('h2',{},'Cards com este telefone'),el('p',{},S.cardsError)];
  if(!S.cards)return [el('small',{},'Procurando os cards…')];
- return [el('h2',{},'Cards com este telefone'),...(S.cards.length?S.cards.slice(0,5).map(x=>el('div',{className:'box'},el('strong',{style:'font-size:15px'},x.title),[x.funnel,x.stage,x.status,x.owner].filter(Boolean).join(', '))):[el('p',{},'Nenhum.')])];
+ return [el('h2',{},'Cards com este telefone'),...(S.cards.length?S.cards.slice(0,5).map(x=>el('div',{className:'box'},
+  el('a',{className:'card',href:cardUrl(x.id,x.funnelId),target:'_blank',rel:'noopener noreferrer',title:'Abrir o card no CRM',onclick:e=>{if(e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();openCard(x);}},x.title||'Card '+x.id),
+  [x.funnel,x.stage,x.status,x.owner].filter(Boolean).join(', '),S.opened?.card===x.id&&el('small',{role:'status',style:'display:block;margin-top:4px'},S.opened.text))):[el('p',{},'Nenhum.')])];
 }
 // Abre espaço ao lado, em vez de cobrir a conversa e o botão de enviar.
 function makeRoom(){document.body.style.marginRight=on()&&innerWidth>=1100?'360px':'';}
