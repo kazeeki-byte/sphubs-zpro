@@ -2,10 +2,11 @@
 
 Script do Tampermonkey. Ao lado da conversa aberta no Z-PRO, procura o telefone no CRM, mostra a empresa e os cards, e com um clique grava no contato o nome ("Joana | Hotel Beira Rio"), a Empresa e o CNPJ, com Desfazer.
 
-- A única gravação é nome, Empresa e CPF/CNPJ do contato no Z-PRO, só com clique. No CRM ele só lê.
+- Na tela Contatos, os botões RNV e Comercial iniciam o atendimento num clique, com o número, a fila e o atendente certos (`STARTS`, no fim do script). Se já existe conversa, abre a que existe; se ela é de outra pessoa ou de outro número, só avisa.
+- Só grava no Z-PRO e só com clique: nome, Empresa e CPF/CNPJ do contato, e o início do atendimento. No CRM ele só lê.
 - Um clique no card abre o card na janela do Chrome onde o CRM está aberto. Por isso o script também roda nas páginas do CRM, só para receber esse pedido.
 - Mostra os seus cards com o telefone da conversa e os cards abertos da empresa, de qualquer responsável.
-- Não envia mensagem e não abre conversa.
+- Não envia mensagem.
 - "Baixar registro do teste (JSON)" salva tempos e resultados no computador de quem usa. O script não manda o registro para lugar nenhum.
 
 ## Instalar
