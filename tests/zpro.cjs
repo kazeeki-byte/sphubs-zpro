@@ -2,17 +2,18 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const code=fs.readFileSync(process.env.SPHUBS_ZPRO||path.join(__dirname,'..','sphubs-zpro.user.js'),'utf8');
-const pure=new Function(/\/\/ <pure>([^]*?)\/\/ <\/pure>/.exec(code)[1]+';return {phoneKey,samePhone,phoneSearches,companyName,personName,joinName,hasCompany,formatDoc,changesOf,mask};')();
+const pure=new Function(/\/\/ <pure>([^]*?)\/\/ <\/pure>/.exec(code)[1]+';return {phoneKey,samePhone,phoneSearches,companyName,personName,joinName,hasCompany,formatDoc,changesOf,mask,chatNew,chatMark,chatText};')();
 const linha=(cli,ct,nome,sobre,email,emp,fone,ativo=true)=>[`<img class="client-profile-image-small mright5"><a href="#" class="tw-font-medium" onclick="contact(${cli},${ct});return false;">${nome}</a><div class="row-options tw-ml-9"><a href="#" onclick="contact(${cli},${ct});return false;">Editar</a> | <a href="#" class="_delete">DELETE</a></div>`,sobre,`<a href="mailto:${email}">${email}</a>`,`<a href="https://app.crmsphubs.com.br/admin/clients/client/${cli}">${emp}</a>`,`<a href="tel:${fone}">${fone}</a>`,'','',`<input type="checkbox" ${ativo?'checked':''}>`];
 const CONTATOS=[linha(10,1,'Carlos','Lima','carlos@exemplo.test','HOTEL BEIRA RIO LTDA','(00) 9 0000-1111'),linha(11,2,'Ana','Reis','ana@exemplo.test','OFICINA ROTA SUL LTDA','(00) 9 0002-222'),
  linha(12,3,'Rui','Melo','rui@exemplo.test','MERCADO MATRIZ','00900003333'),linha(13,4,'Rui','Melo','rui2@exemplo.test','MERCADO FILIAL','(00) 9 0000-3333'),linha(14,5,'Outro','DDD','x@exemplo.test','OUTRA CIDADE','(11) 9 0000-1111')];
 const novo=()=>({contacts:{1:{id:1,name:'Carlos',number:'5500900001111',email:'',cpf:null,businessName:null,tags:[{id:7,tag:'VIP'}],wallets:[{id:3}],extraInfo:[{name:'Origem',value:'Site'}],updatedAt:'1'},2:{id:2,name:'Ana Reis',number:'550090002222',email:''},3:{id:3,name:'Rui',number:'5500900003333',email:''},4:{id:4,name:'Joana',number:'5500900004444',email:'joana@exemplo.test'},5:{id:5,name:'Grupo',number:'1',email:''}},
- tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],inicios:[],listas:0,assumidos:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],quadro:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
+ tickets:{70001:1,70002:2,70003:3,70004:4,70005:5},posts:[],puts:[],inicios:[],listas:0,mensagens:{},paginas:[],assumidos:[],cnpj:{10:'11222333000181',11:'11.222.333/0001-81',12:'11222333000199',13:''},crm:[],juntos:0,maxJuntos:[],abas:[],quadro:[],outros:[],logged:true,token:'t1',ignora:false,slow:0});
 // A memória da tela do Z-PRO, como a página a guarda: lista, conversa aberta e a função que troca um atendimento.
-function loja(tickets){
+function loja({tickets,mensagens}){
  let st;const pinta=()=>{for(const t of st.tickets)for(const d of document.querySelectorAll('[role=button]'))if(d.innerText.includes('#'+t.id))d.firstElementChild.textContent=t.contact.name;document.querySelector('h1').textContent=st.currentTicket?.contact.name||'';};
- st={tickets,currentTicket:null,updateTicket:n=>{const f=t=>t?.id===n.id?{...t,...n}:t;st={...st,tickets:st.tickets.map(f),currentTicket:f(st.currentTicket)};pinta();}};
- window.abriu=id=>{st={...st,currentTicket:st.tickets.find(t=>t.id===id)};pinta();if(window.semBarra)return;
+ st={tickets,currentTicket:null,messages:[],hasMore:false,updateTicket:n=>{const f=t=>t?.id===n.id?{...t,...n}:t;st={...st,tickets:st.tickets.map(f),currentTicket:f(st.currentTicket)};pinta();}};
+ window.chegou=m=>{st={...st,messages:[...st.messages.filter(x=>x.id!==m.troca),m]};};
+ window.abriu=id=>{const l=mensagens[id]||[];st={...st,currentTicket:st.tickets.find(t=>t.id===id),messages:l.slice(-20),hasMore:l.length>20};pinta();if(window.semBarra)return;
   document.querySelector('#barra')?.remove();document.body.insertAdjacentHTML('beforeend',`<div id="barra" style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid;font:14px sans-serif"><div style="display:flex;min-width:0;flex:1"><div style="min-width:0"><h3 style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${st.currentTicket.contact.name}</h3><p style="margin:0;white-space:nowrap;overflow:hidden">#${id} · Caio</p></div></div><div style="display:flex;flex:none">${'<button style="width:32px;height:32px">i</button>'.repeat(10)}</div></div>`);};window.loja=()=>st;
  const need=()=>({l:{getState:()=>st}});need.m={1:()=>{},2:()=>({'updateTicket:':1,'signalTicketListRefresh:':1})};
  window.webpackChunk_N_E={push:c=>c[2](need)};
@@ -23,16 +24,16 @@ const contatos=s=>`<body style="margin:0;background:#09090b;color:#fafafa;font:1
 const CONEXOES=[{id:100,name:'98151-0000 Rnv',type:'baileys',status:'CONNECTED'},{id:128,name:'98187-0000 C3R1',type:'baileys',status:'CONNECTED'},{id:131,name:'98183-0000 C1-A',type:'baileys',status:'CONNECTED'}];
 const FILAS=[{id:6,queue:'Vendas Curso'},{id:45,queue:'Renovação_Old'},{id:47,queue:'Vendas'}];
 async function cena(browser,s,fn,{store={},width=1400,rota='atendimento'}={}){
- const ctx=await browser.newContext({acceptDownloads:true,viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.setDefaultTimeout(8000);p.on('pageerror',e=>erros.push(e.message));
+ const ctx=await browser.newContext({acceptDownloads:true,timezoneId:'America/Sao_Paulo',viewport:{width,height:900}}),p=await ctx.newPage(),erros=[];p.setDefaultTimeout(8000);p.on('pageerror',e=>erros.push(e.message));
  await ctx.route('**/*',async r=>{
   const q=r.request(),u=new URL(q.url()),json=(b,status=200)=>r.fulfill({status,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(b)});
   if(u.host==='app.sphubs.com.br'&&u.pathname==='/contatos')return r.fulfill({contentType:'text/html; charset=utf-8',body:contatos(s)});
-  if(u.host==='app.sphubs.com.br')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<body style="margin:0"><script>localStorage.token=JSON.stringify("abc")</script>'+'<h1></h1>'+(s.semBarra?'<textarea></textarea>':'')+Object.entries(s.tickets).map(([t,c])=>`<div role="button" onclick="window.abriu?.(${t});fetch('https://api1.sphubs.com.br/messages/${t}?pageNumber=1')"><span>${s.contacts[c].name}</span> <span>#${t}</span></div>`).join('')+(s.semLoja?'':`<script>window.semBarra=${!!s.semBarra};(${loja})(${JSON.stringify(Object.entries(s.tickets).map(([t,c])=>({id:+t,contactId:c,name:s.contacts[c].name,unreadMessages:2,contact:{...s.contacts[c]}})))})</script>`)});
+  if(u.host==='app.sphubs.com.br')return r.fulfill({contentType:'text/html; charset=utf-8',body:'<body style="margin:0"><script>localStorage.token=JSON.stringify("abc")</script>'+'<h1></h1>'+(s.semBarra?'<textarea></textarea>':'')+Object.entries(s.tickets).map(([t,c])=>`<div role="button" onclick="window.abriu?.(${t});fetch('https://api1.sphubs.com.br/messages/${t}?pageNumber=1')"><span>${s.contacts[c].name}</span> <span>#${t}</span></div>`).join('')+(s.semLoja?'':`<script>window.semBarra=${!!s.semBarra};(${loja})(${JSON.stringify({mensagens:s.mensagens,tickets:Object.entries(s.tickets).map(([t,c])=>({id:+t,contactId:c,whatsappId:128,name:s.contacts[c].name,unreadMessages:2,contact:{...s.contacts[c]}}))})})</script>`)});
   if(u.host==='app.crmsphubs.com.br'&&q.isNavigationRequest())return r.fulfill({contentType:'text/html',body:'<title>Kanban</title><p>CRM</p>'});
   if(u.host!=='api1.sphubs.com.br'){s.outros.push(u.href);return r.abort();}
   if(q.method()==='OPTIONS')return json({});
   const [,rota,id]=u.pathname.split('/');
-  if(rota==='messages')return json({messages:[]});
+  if(rota==='messages'){const n=Number(u.searchParams.get('pageNumber')),l=s.mensagens[id]||[];if(n>1){s.paginas.push(n);if(s.semPagina)return json({},500);}return json({messages:l.slice(Math.max(0,l.length-n*20),l.length-(n-1)*20||undefined),hasMore:l.length>n*20});}
   if(q.headers().authorization!=='Bearer abc')return json({},401);
   if(rota==='whatsapp'){s.listas++;if(s.lista)await new Promise(r=>setTimeout(r,s.lista));}
   if(rota==='whatsapp')return json(s.conexoes||CONEXOES);
@@ -65,7 +66,7 @@ async function cena(browser,s,fn,{store={},width=1400,rota='atendimento'}={}){
  await ctx.exposeBinding('__avisa',async({page},k,v)=>{await Promise.all(ctx.pages().filter(x=>x!==page).map(x=>x.evaluate(([k,v])=>{if(window.__store)window.__store[k]=v;window.__ouve?.[k]?.(k,null,v,true);},[k,v]).catch(()=>{})));});
  await ctx.exposeBinding('__aba',({page},url,o)=>{s.abas.push([page===p?'zpro':page.nome,url,o]);});
  await p.goto('https://app.sphubs.com.br/'+rota);
- const inject=(p,store={})=>p.evaluate(({code,store,quebra})=>{window.__ouve={};window.__store=store;const g=(k,d)=>k in window.__store?window.__store[k]:d;
+ const inject=(p,store={})=>p.evaluate(({code,store,quebra})=>{let area='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async t=>{area=t;},readText:async()=>area}});window.__ouve={};window.__store=store;const g=(k,d)=>k in window.__store?window.__store[k]:d;
   const gm=o=>window.__crm(o.method,o.url,o.data||'').then(r=>o.onload(r));
   const abrir=Element.prototype.attachShadow;Element.prototype.attachShadow=function(){return abrir.call(this,{mode:'open'});};
   const poe=(k,v)=>{window.__store[k]=v;window.__avisa(k,v);};
@@ -224,6 +225,38 @@ const T=[
  const rnv=p.getByRole('button',{name:'RNV'}).first();await rnv.waitFor();await p.waitForTimeout(1600);assert.equal(s.listas,1);
  const t=Date.now();await rnv.click();await p.waitForFunction(()=>foi.length);assert(Date.now()-t<900,'demorou '+(Date.now()-t));assert.equal(s.listas,1);
 },{rota:'contatos'})],
+['conversa: junta, limpa e separa o que é novo',async()=>{
+ const m=(id,h,fromMe,body,x={})=>({id,createdAt:new Date(2026,11,29,...h).toISOString(),fromMe,body,mediaType:'chat',user:fromMe?{name:'Caio Teste'}:null,...x});
+ const l=[m('a',[9,12],true,'*Caio Teste*:\nBom dia'),m('b',[9,40],false,'Bom dia!'),m('c',[9,41],false,'Preciso renovar?'),m('d',[9,42],false,'x.ogg',{mediaType:'audio',mediaUrl:'x.ogg'}),m('e',[9,43],true,'interno',{mediaType:'notes'}),m('f',[9,44],false,'sumiu',{isDeleted:true}),m('g',[11,0],false,'',{mediaType:'document',mediaUrl:'u',fileName:'laudo.pdf',body:'laudo.pdf'}),m('h',[11,1],false,'da fachada',{mediaType:'image',mediaUrl:'u'})];
+ assert.equal(pure.chatText(pure.chatNew(l,null),{title:'Joana'}),'Conversa no WhatsApp\nJoana\n\n29/12/2026\n\n[09:12] Caio: Bom dia\n\n[09:40] Cliente: Bom dia!\nPreciso renovar?\n(áudio)\n\n[11:00] Cliente: (arquivo: laudo.pdf)\n(foto) da fachada');
+ const marca=pure.chatMark(l,null);assert.deepEqual(pure.chatNew(l,marca),[]);
+ const mais=[...l,m('i',[11,2],false,'E o prazo?')];assert.equal(pure.chatText(pure.chatNew(mais,marca),marca),'[11:02] Cliente: E o prazo?');
+ assert.deepEqual(pure.chatNew([m('0',[8,0],false,'ontem',{createdAt:new Date(2026,11,28,8).toISOString()}),...l],null).map(x=>x.id),['a','b','c','d','g','h'],'na primeira vez, só o último dia');
+ assert.deepEqual(pure.chatNew([m('T9',[9,0],true,'oi',{idFront:'t9'})],pure.chatMark([m('t9',[9,0],true,'oi')],null)),[],'a mensagem troca de código depois de enviada');
+ const outro=m('j',[8,0],true,'Oi de novo',{createdAt:new Date(2026,11,30,8).toISOString()});assert.equal(pure.chatText(pure.chatNew([...l,outro],marca),marca),'30/12/2026\n\n[08:00] Caio: Oi de novo');
+}],
+['copiar conversa: primeiro tudo de hoje, depois só as novas, e de novo',b=>{const s=novo(),m=(id,min,fromMe,body)=>({id,createdAt:new Date(2026,11,29,12,min).toISOString(),fromMe,body,mediaType:'chat',user:fromMe?{name:'Caio'}:null});
+ s.mensagens={70001:[m('a',1,true,'Bom dia'),m('b',2,false,'Preciso renovar?')],70002:[m('z',5,false,'Outro cliente')]};
+ return cena(b,s,async({p,painel,abre,diz})=>{
+  const botao=p.locator('#sphubs-zpro-copiar button').first(),denovo=p.locator('#sphubs-zpro-copiar').getByRole('button',{name:'Copiar de novo'}),li=()=>p.evaluate(()=>navigator.clipboard.readText()),espera=t=>p.waitForFunction(t=>document.querySelector('#sphubs-zpro-copiar')?.shadowRoot.querySelector('button').textContent===t,t);
+  assert.equal(await botao.count(),0);await abre(70001);await espera('Copiar conversa');assert.equal(await denovo.isVisible(),false);
+  await botao.click();await espera('Copiado: 2');const tudo=await li();assert.match(tudo,/^Conversa no WhatsApp\nCarlos\n\n29\/12\/2026\n\n\[\d\d:01\] Caio: Bom dia\n\n\[\d\d:02\] Cliente: Preciso renovar\?$/);
+  await espera('Nada novo');assert.equal(await botao.isDisabled(),true);
+  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'copiar-nada.png')});
+  await p.evaluate(x=>chegou(x),m('c',30,false,'E o prazo?'));await espera('Copiar 1 nova');
+  if(process.env.PRINTS)await p.screenshot({path:path.join(process.env.PRINTS,'copiar-nova.png')});
+  await botao.click();await espera('Nada novo');assert.match(await li(),/^\[\d\d:30\] Cliente: E o prazo\?$/);
+  await p.evaluate(()=>navigator.clipboard.writeText('x'));await denovo.click();await p.waitForFunction(async()=>(await navigator.clipboard.readText())!=='x');assert.match(await li(),/^\[\d\d:30\] Cliente: E o prazo\?$/);
+  await abre(70002);await espera('Copiar conversa');await botao.click();await espera('Copiado: 1');assert(!(await li()).includes('prazo'));await abre(70001);await espera('Nada novo');
+  await diz('Vai ficar');const [d]=await Promise.all([p.waitForEvent('download'),painel.getByText('Baixar registro do teste').click()]);const t=fs.readFileSync(await d.path(),'utf8'),g=await p.evaluate(()=>JSON.stringify(window.__store));
+  assert(t.includes('copiarConversa'));for(const x of ['prazo','renovar','Bom dia','Outro cliente'])assert(!t.includes(x)&&!g.includes(x),'guardou '+x);assert.deepEqual(s.puts.length+s.posts.length+s.inicios.length,0);
+ });}],
+['conversa comprida: busca as mensagens de hoje que a tela não carregou',b=>{const s=novo();s.mensagens={70001:Array.from({length:50},(_,i)=>({id:'m'+i,createdAt:new Date(2026,11,i<5?28:29,12,i).toISOString(),fromMe:false,body:'n'+i+'.',mediaType:'chat'}))};
+ return cena(b,s,async({p,abre})=>{await abre(70001);const botao=p.locator('#sphubs-zpro-copiar button').first();await botao.click();await p.waitForFunction(()=>document.querySelector('#sphubs-zpro-copiar').shadowRoot.textContent.includes('Copiado: 45'));
+  const t=await p.evaluate(()=>navigator.clipboard.readText());assert(t.includes('n5.')&&t.includes('n49.')&&!t.includes('n4.\n')&&!t.includes('28/12'));assert.deepEqual(s.paginas,[2,3]);});}],
+['não conseguiu copiar tudo: avisa e não marca como copiado',b=>{const s=Object.assign(novo(),{semPagina:true});s.mensagens={70001:Array.from({length:30},(_,i)=>({id:'m'+i,createdAt:new Date(2026,11,29,12,i).toISOString(),fromMe:false,body:'n'+i,mediaType:'chat'}))};
+ return cena(b,s,async({p,abre})=>{await abre(70001);await p.evaluate(()=>navigator.clipboard.writeText('antes'));const botao=p.locator('#sphubs-zpro-copiar button').first();await botao.click();await p.locator('#sphubs-zpro-aviso').getByText('Não copiei').waitFor();
+  assert.equal(await p.evaluate(()=>navigator.clipboard.readText()),'antes');await p.waitForTimeout(700);assert.equal(await botao.textContent(),'Copiar conversa');});}],
 ['tela sem o roteador do site: abre pelo endereço',b=>cena(b,Object.assign(novo(),{semRota:true}),async({p})=>{await p.getByRole('button',{name:'RNV'}).first().click();await p.waitForURL('**/atendimento?ticketId=80001');},{rota:'contatos'})],
 ['barra do Z-PRO mudou: o botão volta para o canto',b=>cena(b,Object.assign(novo(),{semBarra:true}),async({p,painel,abre})=>{await abre(70001);await painel.getByText('Contato no CRM').click({timeout:6000});await painel.getByText('HOTEL BEIRA RIO LTDA').first().waitFor();},{store:{recolhido:true}})],
 ];

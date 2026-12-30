@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.4.0
-// @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique. Na tela Contatos, inicia o atendimento de RNV ou Comercial
+// @version      0.5.0
+// @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique. Na tela Contatos, inicia o atendimento de RNV ou Comercial. Na conversa, copia as mensagens novas
 // @match        https://app.sphubs.com.br/*
 // @match        https://app.crmsphubs.com.br/admin/*
 // @run-at       document-idle
@@ -82,6 +82,49 @@ const changesOf=(contact,target)=>Object.keys(target).filter(k=>!sameField(k,con
 // Para o registro: mostra o formato do texto sem mostrar de quem é. "Ana Reis" vira "A•• R•••".
 const mask=s=>tidy(s).replace(/[\p{L}\d]+/gu,w=>w[0]+'•'.repeat(w.length-1));
 const hasCompany=(name,company)=>!!plain(companyName(company))&&plain(name).includes(plain(companyName(company)));
+// ---- Copiar conversa. A marca guarda até onde foi copiado, sem guardar nenhum texto: a hora, os códigos das últimas mensagens e o dia.
+// A folga de 10 minutos cobre mensagem que chega fora de ordem; os códigos evitam repetir o que já foi.
+const CHAT_GAP=600000,sentAt=m=>new Date(m.createdAt).getTime()||0,two=n=>String(n).padStart(2,'0');
+const dayOf=t=>{const d=new Date(t);return two(d.getDate())+'/'+two(d.getMonth()+1)+'/'+d.getFullYear();};
+const codesOf=m=>[m.id,m.idFront].filter(Boolean).map(String);
+// Anotação interna, aviso do sistema e mensagem apagada não são da conversa com o cliente.
+const isTalk=m=>!m.isDeleted&&!['notes','callNotes','transfer','reactionMessage','reaction'].includes(m.mediaType)&&!String(m.messageId||'').startsWith('sched_notice');
+const lastDay=list=>new Date(Math.max(...list.map(sentAt))).setHours(0,0,0,0);
+// Sem marca, vale o último dia da conversa.
+function chatNew(list,mark){
+ const talk=list.filter(isTalk).sort((a,b)=>sentAt(a)-sentAt(b));if(!talk.length)return [];
+ const from=mark?mark.from:lastDay(talk),known=new Set(mark?.ids);
+ return talk.filter(m=>sentAt(m)>=from&&!codesOf(m).some(c=>known.has(c)));
+}
+function chatMark(copied,base){
+ const last=Math.max(...copied.map(sentAt));
+ return {from:Math.max(base?.from||0,last-CHAT_GAP),ids:[...base?.ids||[],...copied.flatMap(codesOf)].slice(-200),day:dayOf(last),before:base?{from:base.from,ids:base.ids,day:base.day,first:base.first}:{from:lastDay(copied),ids:[],first:true}};
+}
+const MEDIA=[[/audio/i,'áudio'],[/image|^media$/i,'foto'],[/video/i,'vídeo'],[/sticker/i,'figurinha'],[/location/i,'localização'],[/contact|vcard/i,'contato']];
+function chatBody(m){
+ let body=String(m.body??'').trim();const type=m.mediaType||'chat';
+ // O Z-PRO põe o nome do atendente em negrito na primeira linha. Quem falou já vai antes da mensagem.
+ if(m.fromMe)body=body.replace(/^\*([^*\n]{1,60})\*(:?)[ \t]*\n+/,(all,name,after)=>after||/:\s*$/.test(name)||plain(name)===plain(m.user?.name)?'':all);
+ if(['chat','conversation','extendedTextMessage'].includes(type))return /^[[{]\s*[{"]/.test(body)?'(mensagem com botões)':body;
+ if(type==='transcription')return body&&'(transcrição do áudio) '+body;
+ const isName=/^\S*\.\w{2,5}$/.test(body)||body===m.fileName||/^https?:\S+$/.test(body),kind=MEDIA.find(([re])=>re.test(type))?.[1];
+ if(kind)return '('+kind+')'+(body&&!isName&&!/^[[{]|^BEGIN:/.test(body)?' '+body:'');
+ if(m.mediaUrl){const name=m.fileName||(/\.\w{2,5}$/.test(body)?body:'');return '(arquivo'+(name?': '+name:'')+')'+(body&&!isName&&body!==name?' '+body:'');}
+ return /^[[{]\s*[{"]/.test(body)?'(mensagem com botões)':body;
+}
+// O nome do cliente só vai na primeira cópia, e a data só quando muda. Mensagens seguidas da mesma pessoa viram um bloco.
+function chatText(list,{title='',day=''}={}){
+ const out=title?['Conversa no WhatsApp\n'+title]:[];let who='',last=0;
+ for(const m of list){
+  const body=chatBody(m);if(!body)continue;
+  const at=sentAt(m),name=m.fromMe?tidy(m.user?.name).split(' ')[0]||'Nós':m.groupName||'Cliente';
+  if(dayOf(at)!==day){day=dayOf(at);out.push(day);who='';}
+  if(name===who&&at-last<CHAT_GAP)out[out.length-1]+='\n'+body;
+  else{const d=new Date(at);out.push('['+two(d.getHours())+':'+two(d.getMinutes())+'] '+name+': '+body);}
+  who=name;last=at;
+ }
+ return out.join('\n\n');
+}
 // </pure>
 
 // ---- Registro do teste, só neste navegador, até a pessoa baixar. Não guarda telefone, e-mail, CNPJ, nem nome por extenso.
@@ -109,13 +152,19 @@ async function zpro(path,body,method=body?'POST':'GET'){
  if(!r.ok)throw Object.assign(Error('O Z-PRO devolveu um erro ('+r.status+').'),{status:r.status,data:await r.json().catch(()=>null)});
  return r.json().catch(()=>null);
 }
+// A memória da tela do Z-PRO: a lista, a conversa aberta e as mensagens já carregadas. Procurar é caro, então fica guardada depois de achada.
+let foundStore=null;
+function pageStore(){
+ if(foundStore)return foundStore;
+ let need;unsafeWindow.webpackChunk_N_E.push([[Symbol()],{},r=>{need=r;}]);
+ const id=Object.keys(need.m).find(i=>{const t=String(need.m[i]);return t.includes('updateTicket:')&&t.includes('signalTicketListRefresh:');});
+ return foundStore=Object.values(need(id)).find(x=>typeof x?.getState?.()?.updateTicket==='function');
+}
 // O Z-PRO não avisa a própria tela quando o nome muda. Aqui o nome já conferido entra na lista e no topo da conversa, pela função que a página usa.
 // Só mexe no que está na tela. Se o site mudar por dentro, devolve false e o painel pede o F5.
 function showName(contactId,name){
  try{
-  let need;unsafeWindow.webpackChunk_N_E.push([[Symbol()],{},r=>{need=r;}]);
-  const id=Object.keys(need.m).find(i=>{const t=String(need.m[i]);return t.includes('updateTicket:')&&t.includes('signalTicketListRefresh:');});
-  const store=Object.values(need(id)).find(x=>typeof x?.getState?.()?.updateTicket==='function'),mine=t=>t?.contactId===contactId;
+  const store=pageStore(),mine=t=>t?.contactId===contactId;
   const s=store.getState(),tickets=new Map([...s.tickets,s.currentTicket].filter(mine).map(t=>[t.id,t]));
   for(const t of tickets.values())s.updateTicket({id:t.id,name,contact:{...t.contact,name}});
   const now=store.getState();return tickets.size>0&&[...now.tickets,now.currentTicket].filter(mine).every(t=>t.contact.name===name);
@@ -440,6 +489,53 @@ function draw(){
  box.replaceChildren(head,el('main',{},body,entries.length>0&&el('div',{style:'border-top:1px solid var(--line);padding-top:14px;display:grid;gap:8px'},btn('Baixar registro do teste (JSON)',exportLog),el('small',{},'Tempos e resultados, sem telefone, e-mail ou nome por extenso.'))));box.querySelector('main').scrollTop=top;
  const again=at>=0&&box.querySelectorAll('input')[at];if(again){again.focus();again.setSelectionRange(caret,caret);}
 }
+// ---- Copiar conversa: fica no topo da conversa e copia só o que ainda não foi copiado. Lê o que a tela já carregou.
+const copier=document.createElement('span');copier.id='sphubs-zpro-copiar';
+const copyBtn=btn('',()=>copyChat(false)),againBtn=btn('↻',()=>copyChat(true));againBtn.setAttribute('aria-label','Copiar de novo');againBtn.title='Copiar de novo a última parte';
+{const look=openerStyle.cloneNode(true);look.textContent+=':host{display:inline-flex;gap:4px;flex:none;margin-right:6px}button:disabled{color:var(--dim);cursor:default}button+button{padding:0 9px;font-size:16px}';copier.attachShadow({mode:'closed'}).append(look,copyBtn,againBtn);}
+let storeTries=0,copying=false,copyNote=null;
+function openChat(){
+ if(!foundStore){if(storeTries>=20)return null;storeTries++;try{pageStore();}catch{}if(!foundStore)return null;}
+ const {currentTicket:t,messages,hasMore}=foundStore.getState();
+ if(!t?.id||!Array.isArray(messages)||!messages.length)return null;
+ // Na troca de conversa, por um instante a tela ainda tem as mensagens da anterior.
+ if(!t.isGroup&&messages.some(m=>!m.fromMe&&m.contactId&&t.contactId&&Number(m.contactId)!==Number(t.contactId)))return null;
+ return {ticket:t,hasMore,key:t.contactId+'-'+t.whatsappId,list:t.isGroup?messages.map(m=>({...m,groupName:tidy(m.contact?.name)})):messages};
+}
+const marks=()=>{const m=GM_getValue('copiado',{});return m&&typeof m==='object'?m:{};};
+let seenList=null,seenKey='',seenMark='',fresh=0;
+function placeCopier(){
+ const chat=location.pathname.startsWith('/atendimento')&&openChat(),icons=chat&&talkIcons();
+ if(!icons){copier.remove();return;}
+ if(copier.parentElement!==icons)icons.prepend(copier);
+ const mark=marks()[chat.key],stamp=mark?mark.from+'/'+mark.ids.length+'/'+mark.ids.at(-1):'',messages=foundStore.getState().messages;
+ if(seenList!==messages||seenKey!==chat.key||seenMark!==stamp){seenList=messages;seenKey=chat.key;seenMark=stamp;fresh=chatNew(chat.list,mark).filter(chatBody).length;}
+ if(copyNote&&(copyNote.key!==chat.key||Date.now()>copyNote.until))copyNote=null;
+ const small=icons.parentElement.clientWidth<760,label=copying?'Copiando…':copyNote?copyNote.text:!mark?(small?'Copiar':'Copiar conversa'):!fresh?'Nada novo':(small?'':'Copiar ')+fresh+(fresh>1?' novas':' nova');
+ if(copyBtn.textContent!==label)copyBtn.textContent=label;
+ copyBtn.disabled=copying||!!mark&&!fresh;againBtn.style.display=mark?'':'none';againBtn.disabled=copying;
+}
+async function copyChat(again){
+ const chat=openChat();if(!chat||copying)return;copying=true;hideAlert();placeCopier();
+ const at=performance.now(),all=marks(),mark=all[chat.key],base=again?mark?.before:mark;let pages=0;
+ try{
+  let list=chat.list,more=chat.hasMore;const talk=list.filter(isTalk),from=base?base.from:talk.length?lastDay(talk):0,ids=new Set(list.map(m=>String(m.id)));
+  // Se o que falta copiar começa antes do que a tela carregou, busca o resto, com o mesmo pedido de quando a pessoa rola para cima.
+  for(let page=2;more&&Math.min(...list.map(sentAt))>=from;page++){
+   if(page>15)throw Error('Há mensagens demais para copiar de uma vez.');
+   const r=await zpro('/messages/'+chat.ticket.id+'?pageNumber='+page);pages++;
+   if(!Array.isArray(r?.messages))throw Error('O Z-PRO respondeu num formato diferente do esperado.');
+   list=[...r.messages.filter(m=>!ids.has(String(m.id))),...list];for(const m of r.messages)ids.add(String(m.id));more=r.hasMore&&r.messages.length>0;
+  }
+  const picked=chatNew(list,base),count=picked.filter(chatBody).length;if(!count)throw Error('Não há mensagens novas para copiar.');
+  const first=!base||base.first,text=chatText(picked,{title:first?tidy(chat.ticket.contact?.name||chat.ticket.name)||'Cliente':'',day:first?'':base.day});
+  try{await navigator.clipboard.writeText(text);}catch{throw Error('O navegador não deixou copiar. Clique na página e tente de novo.');}
+  const next={...all,...marks()};delete next[chat.key];next[chat.key]=chatMark(picked,base);
+  GM_setValue('copiado',Object.fromEntries(Object.entries(next).slice(-300)));
+  copyNote={key:chat.key,text:'Copiado: '+count,until:Date.now()+1800};log('copiarConversa',{contato:chat.ticket.contactId,mensagens:count,caracteres:text.length,deNovo:again,paginas:pages,ms:since(at)});
+ }catch(e){log('erro',{onde:'copiarConversa',texto:e.message,paginas:pages,ms:since(at)});showAlert('Não copiei. '+e.message);}
+ finally{copying=false;placeCopier();}
+}
 // ---- Botões RNV e Comercial na tela Contatos: o mesmo pedido da janela "Iniciar atendimento" do site, já com número, fila e atendente.
 // Procura pelo nome, porque o número interno muda se a conexão for refeita. O atendente é quem está logado.
 const STARTS=[{label:'RNV',line:'C3R1',queue:'Renovação_Old'},{label:'Comercial',line:'C1-A',queue:'Vendas'}];
@@ -512,9 +608,9 @@ function placeStarts(){
   cell.prepend(spot);if(!lists)warmLists();
  }
 }
-document.body.append(host);draw();placeStarts();if(on()&&openTicket)load();
+document.body.append(host);draw();placeStarts();placeCopier();if(on()&&openTicket)load();
 // O Z-PRO troca de tela sem recarregar.
-setInterval(()=>{placeOpener();placeStarts();},500);
+setInterval(()=>{placeOpener();placeStarts();placeCopier();},500);
 let path=location.pathname;setInterval(()=>{if(location.pathname!==path){path=location.pathname;hideAlert();draw();}if(!host.isConnected)document.body.append(host);},1000);
 addEventListener('resize',makeRoom);
 })();

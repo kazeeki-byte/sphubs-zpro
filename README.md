@@ -6,6 +6,7 @@ Script do Tampermonkey. Ao lado da conversa aberta no Z-PRO, procura o telefone 
 - Só grava no Z-PRO e só com clique: nome, Empresa e CPF/CNPJ do contato, e o início do atendimento. No CRM ele só lê.
 - Um clique no card abre o card na janela do Chrome onde o CRM está aberto. Por isso o script também roda nas páginas do CRM, só para receber esse pedido.
 - Mostra os seus cards com o telefone da conversa e os cards abertos da empresa, de qualquer responsável.
+- Na conversa, "Copiar conversa" copia as mensagens do último dia e, nos cliques seguintes, só as novas. O script guarda só até onde copiou, nunca o texto.
 - Não envia mensagem.
 - "Baixar registro do teste (JSON)" salva tempos e resultados no computador de quem usa. O script não manda o registro para lugar nenhum.
 
