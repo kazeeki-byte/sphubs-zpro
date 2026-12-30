@@ -235,6 +235,14 @@ const T=[
  assert.deepEqual(pure.chatNew([m('T9',[9,0],true,'oi',{idFront:'t9'})],pure.chatMark([m('t9',[9,0],true,'oi')],null)),[],'a mensagem troca de código depois de enviada');
  const outro=m('j',[8,0],true,'Oi de novo',{createdAt:new Date(2026,11,30,8).toISOString()});assert.equal(pure.chatText(pure.chatNew([...l,outro],marca),marca),'30/12/2026\n\n[08:00] Caio: Oi de novo');
 }],
+['conversa: assinatura vira nome, sem espaço sobrando, e mídia não repete',async()=>{
+ const m=(id,min,fromMe,body,x={})=>({id,createdAt:new Date(2026,11,29,9,min).toISOString(),fromMe,body,mediaType:'chat',...x}),t=(l,o)=>pure.chatText(l,{day:'29/12/2026',...o});
+ assert.equal(t([m('a',1,true,'*Caio Teste*:\n Boa tarde'),m('b',1,true,'\u200e*Caio Teste:*\n Fiquei pensando\n\n- item')]),'[09:01] Caio: Boa tarde\nFiquei pensando\n\n- item');
+ assert.equal(t([m('a',1,true,'sem assinatura')],{agent:'Caio Teste'}),'[09:01] Caio: sem assinatura');assert.equal(t([m('a',1,true,'x')]),'[09:01] Atendente: x');
+ assert.equal(t([m('a',1,true,'*Paula*:\n Oi')],{agent:'Caio'}),'[09:01] Paula: Oi','quem assinou vale mais que o dono da conversa');
+ assert.equal(t([m('a',1,true,'*Proposta*\nValor'),m('b',1,true,'*Dados para o contrato:*\nCNPJ')],{agent:'Caio'}),'[09:01] Caio: *Proposta*\nValor\n*Dados para o contrato:*\nCNPJ','título em negrito não é assinatura');
+ assert.equal(t([m('a',1,false,'Áudio',{mediaType:'audio',mediaUrl:'u'}),m('b',1,false,'🎵 Áudio',{mediaType:'audioMessage'}),m('c',1,false,'Imagem',{mediaType:'image'}),m('d',1,false,'Áudio do vizinho',{mediaType:'image'})]),'[09:01] Cliente: (áudio)\n(áudio)\n(foto)\n(foto) Áudio do vizinho');
+}],
 ['copiar conversa: primeiro tudo de hoje, depois só as novas, e de novo',b=>{const s=novo(),m=(id,min,fromMe,body)=>({id,createdAt:new Date(2026,11,29,12,min).toISOString(),fromMe,body,mediaType:'chat',user:fromMe?{name:'Caio'}:null});
  s.mensagens={70001:[m('a',1,true,'Bom dia'),m('b',2,false,'Preciso renovar?')],70002:[m('z',5,false,'Outro cliente')]};
  return cena(b,s,async({p,painel,abre,diz})=>{

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SPHubs - Contatos no Z-PRO
 // @namespace    caio-sp-segmed
-// @version      0.5.0
+// @version      0.5.1
 // @description  Ao lado da conversa do Z-PRO, mostra a empresa do contato no CRM e grava nome, Empresa e CNPJ no contato com um clique. Na tela Contatos, inicia o atendimento de RNV ou Comercial. Na conversa, copia as mensagens novas
 // @match        https://app.sphubs.com.br/*
 // @match        https://app.crmsphubs.com.br/admin/*
@@ -101,23 +101,30 @@ function chatMark(copied,base){
  return {from:Math.max(base?.from||0,last-CHAT_GAP),ids:[...base?.ids||[],...copied.flatMap(codesOf)].slice(-200),day:dayOf(last),before:base?{from:base.from,ids:base.ids,day:base.day,first:base.first}:{from:lastDay(copied),ids:[],first:true}};
 }
 const MEDIA=[[/audio/i,'áudio'],[/image|^media$/i,'foto'],[/video/i,'vídeo'],[/sticker/i,'figurinha'],[/location/i,'localização'],[/contact|vcard/i,'contato']];
-function chatBody(m){
- let body=String(m.body??'').trim();const type=m.mediaType||'chat';
- // O Z-PRO põe o nome do atendente em negrito na primeira linha. Quem falou já vai antes da mensagem.
- if(m.fromMe)body=body.replace(/^\*([^*\n]{1,60})\*(:?)[ \t]*\n+/,(all,name,after)=>after||/:\s*$/.test(name)||plain(name)===plain(m.user?.name)?'':all);
+// O Z-PRO põe o nome do atendente em negrito na primeira linha e um espaço antes do texto. É por isso que dá para separar a assinatura
+// de um título em negrito escrito pela pessoa: ou o nome é conhecido, ou tem dois pontos e o espaço que o site coloca.
+const EDGE=/^[\s\u200b-\u200f\u2060\ufeff]+|[\s\u200b-\u200f\u2060\ufeff]+$/g,trimAll=t=>String(t??'').replace(EDGE,'');
+function signed(m,agent=''){
+ const body=trimAll(m.body),s=m.fromMe&&/^\*([^*\n]{1,60}?)(:?)\*(:?)[ \t]*\n+([^]*)$/.exec(body);if(!s)return {name:'',body};
+ const known=[m.user?.name,agent].some(n=>n&&plain(n)===plain(s[1])),site=(s[2]||s[3])&&/^[\s\u200b-\u200f\u2060\ufeff]/.test(s[4]);
+ return known||site?{name:tidy(s[1]),body:trimAll(s[4])}:{name:'',body};
+}
+function chatBody(m,agent){
+ const {body}=signed(m,agent),type=m.mediaType||'chat';
  if(['chat','conversation','extendedTextMessage'].includes(type))return /^[[{]\s*[{"]/.test(body)?'(mensagem com botões)':body;
  if(type==='transcription')return body&&'(transcrição do áudio) '+body;
- const isName=/^\S*\.\w{2,5}$/.test(body)||body===m.fileName||/^https?:\S+$/.test(body),kind=MEDIA.find(([re])=>re.test(type))?.[1];
+ // Sem legenda, o texto é o nome do arquivo ou só "Áudio", "Imagem".
+ const isName=/^\S*\.\w{2,5}$/.test(body)||/^[^\p{L}\d]*(áudio|audio|imagem|image|foto|vídeo|video|figurinha|sticker|documento|document|localização|contato)$/iu.test(body)||body===m.fileName||/^https?:\S+$/.test(body),kind=MEDIA.find(([re])=>re.test(type))?.[1];
  if(kind)return '('+kind+')'+(body&&!isName&&!/^[[{]|^BEGIN:/.test(body)?' '+body:'');
  if(m.mediaUrl){const name=m.fileName||(/\.\w{2,5}$/.test(body)?body:'');return '(arquivo'+(name?': '+name:'')+')'+(body&&!isName&&body!==name?' '+body:'');}
  return /^[[{]\s*[{"]/.test(body)?'(mensagem com botões)':body;
 }
 // O nome do cliente só vai na primeira cópia, e a data só quando muda. Mensagens seguidas da mesma pessoa viram um bloco.
-function chatText(list,{title='',day=''}={}){
+function chatText(list,{title='',day='',agent=''}={}){
  const out=title?['Conversa no WhatsApp\n'+title]:[];let who='',last=0;
  for(const m of list){
-  const body=chatBody(m);if(!body)continue;
-  const at=sentAt(m),name=m.fromMe?tidy(m.user?.name).split(' ')[0]||'Nós':m.groupName||'Cliente';
+  const body=chatBody(m,agent);if(!body)continue;
+  const at=sentAt(m),name=m.fromMe?(signed(m,agent).name||tidy(m.user?.name)||tidy(agent)).split(' ')[0]||'Atendente':m.groupName||'Cliente';
   if(dayOf(at)!==day){day=dayOf(at);out.push(day);who='';}
   if(name===who&&at-last<CHAT_GAP)out[out.length-1]+='\n'+body;
   else{const d=new Date(at);out.push('['+two(d.getHours())+':'+two(d.getMinutes())+'] '+name+': '+body);}
@@ -528,7 +535,7 @@ async function copyChat(again){
    list=[...r.messages.filter(m=>!ids.has(String(m.id))),...list];for(const m of r.messages)ids.add(String(m.id));more=r.hasMore&&r.messages.length>0;
   }
   const picked=chatNew(list,base),count=picked.filter(chatBody).length;if(!count)throw Error('Não há mensagens novas para copiar.');
-  const first=!base||base.first,text=chatText(picked,{title:first?tidy(chat.ticket.contact?.name||chat.ticket.name)||'Cliente':'',day:first?'':base.day});
+  const first=!base||base.first,text=chatText(picked,{title:first?tidy(chat.ticket.contact?.name||chat.ticket.name)||'Cliente':'',day:first?'':base.day,agent:chat.ticket.user?.name||String(localStorage.getItem('username')||'').replace(/"/g,'')});
   try{await navigator.clipboard.writeText(text);}catch{throw Error('O navegador não deixou copiar. Clique na página e tente de novo.');}
   const next={...all,...marks()};delete next[chat.key];next[chat.key]=chatMark(picked,base);
   GM_setValue('copiado',Object.fromEntries(Object.entries(next).slice(-300)));
